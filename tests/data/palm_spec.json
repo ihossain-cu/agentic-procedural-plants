@@ -1,0 +1,26 @@
+{
+  "archetype": "palm",
+  "crown_shape": "spherical",
+  "height": 10.0,
+  "crown_width_ratio": 0.6,
+  "trunk_ratio": 0.85,
+  "trunk_radius": 0.2,
+  "trunk_taper": 0.3,
+  "trunk_lean": 8.0,
+  "trunk_wobble": 3.0,
+  "stems": 1,
+  "levels": [],
+  "phyllotaxis": 137.5,
+  "gravitropism": 0.0,
+  "leaves": {
+    "type": "frond",
+    "density": 0.6,
+    "size": 3.2,
+    "color": "#4d7a2a",
+    "color_alt": "#6a8f35",
+    "alt_fraction": 0.3
+  },
+  "bark_color": "#7a6a55",
+  "seed": 0,
+  "detail": "full"
+}

@@ -1,0 +1,507 @@
+"""Plant geometry in plain Python (no Blender required).
+
+Turns a plant payload (PlantSpec.payload()) into one merged mesh: vertices,
+faces and a material index per face. Runs inside Blender (blender/build_plant.py
+writes the mesh) and in ordinary Python (tests, previews, measurements).
+
+Growth model
+------------
+* Trunk(s): a polyline from the ground, with lean and random kinks, tapering.
+* Branch level 1 grows from the trunk between the crown base and the top. Its
+  length follows a crown-shape function of height (Weber & Penn style), scaled
+  so the horizontal reach matches the requested crown width.
+* Levels 2-3 grow from their parent with a length ratio; every branch can bend
+  (curve) and droop or rise (gravitropism).
+* Foliage sits on the outermost branches: broad leaves (diamond cards), needle
+  sprays (crossed cards) or palm fronds (arched strips).
+* Detail "lowpoly" keeps the trunk and main branches and replaces foliage with a
+  few crown clumps, for districts with thousands of plants.
+
+Coordinates: z up, the plant's base at the origin. Standard library only:
+Blender's Python has no pydantic or numpy.
+"""
+
+import math
+import random
+
+MATERIALS = ("bark", "leaf", "leaf_alt")
+_MAT = {name: k for k, name in enumerate(MATERIALS)}
+Z = (0.0, 0.0, 1.0)
+
+
+# ------------------------------------------------------------------ vectors
+def add(a, b): return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
+def sub(a, b): return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+def mul(a, k): return (a[0] * k, a[1] * k, a[2] * k)
+def dot(a, b): return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+def cross(a, b): return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+def length(a): return math.sqrt(dot(a, a))
+
+
+def norm(a):
+    n = length(a)
+    return (a[0] / n, a[1] / n, a[2] / n) if n > 1e-12 else (0.0, 0.0, 1.0)
+
+
+def rotate(v, axis, ang):
+    """Rodrigues rotation of v about a unit axis by ang radians (right-hand rule)."""
+    c, s = math.cos(ang), math.sin(ang)
+    return add(add(mul(v, c), mul(cross(axis, v), s)), mul(axis, dot(axis, v) * (1 - c)))
+
+
+def perp(v):
+    """A unit vector perpendicular to v, chosen stably."""
+    ref = (1.0, 0.0, 0.0) if abs(v[0]) < 0.9 else (0.0, 1.0, 0.0)
+    return norm(cross(v, ref))
+
+
+def _newell(points):
+    nx = ny = nz = 0.0
+    for k, (x1, y1, z1) in enumerate(points):
+        x2, y2, z2 = points[(k + 1) % len(points)]
+        nx += (y1 - y2) * (z1 + z2)
+        ny += (z1 - z2) * (x1 + x2)
+        nz += (x1 - x2) * (y1 + y2)
+    return nx, ny, nz
+
+
+# ------------------------------------------------------------- crown shapes
+def shape_ratio(shape, r):
+    """Relative branch length at crown position r (1 = crown base, 0 = top). Weber & Penn shapes."""
+    r = min(max(r, 0.0), 1.0)
+    if shape == "conical":
+        return 0.2 + 0.8 * r
+    if shape == "spherical":
+        return 0.2 + 0.8 * math.sin(math.pi * r)
+    if shape == "hemispherical":
+        return 0.2 + 0.8 * math.sin(0.5 * math.pi * r)
+    if shape == "columnar":
+        return 1.0
+    if shape == "tapered_columnar":
+        return 0.5 + 0.5 * r
+    if shape == "flame":
+        return max(r / 0.7, 0.05) if r <= 0.7 else (1.0 - r) / 0.3
+    if shape == "inverse_conical":
+        return 1.0 - 0.8 * r
+    raise ValueError(f"unknown crown shape {shape!r}")
+
+
+# ------------------------------------------------------------------ geometry
+class Geometry:
+    """One mesh: vertices, faces, per-face materials, and primitive ranges by kind."""
+
+    def __init__(self):
+        self.verts = []
+        self.faces = []
+        self.face_materials = []
+        self.parts = []  # (kind, first_vert, end_vert, first_face, end_face); kind: tube | blob | card
+
+    def _begin(self):
+        return len(self.verts), len(self.faces)
+
+    def _end(self, kind, start):
+        self.parts.append((kind, start[0], len(self.verts), start[1], len(self.faces)))
+
+    def tube(self, points, radii, sides, mat, cap_base=False, cap_tip=True):
+        """Tapered tube along a polyline, with parallel-transport frames (no twisting)."""
+        if len(points) < 2:
+            return
+        start = self._begin()
+        n = len(points)
+        tangents = [norm(sub(points[min(i + 1, n - 1)], points[max(i - 1, 0)])) for i in range(n)]
+        normal = perp(tangents[0])
+        rings = []
+        for i, (p, r, t) in enumerate(zip(points, radii, tangents)):
+            normal = norm(sub(normal, mul(t, dot(normal, t))))  # transport the frame along the curve
+            binormal = cross(t, normal)
+            base = len(self.verts)
+            for j in range(sides):
+                a = 2 * math.pi * j / sides
+                self.verts.append(add(p, add(mul(normal, r * math.cos(a)), mul(binormal, r * math.sin(a)))))
+            rings.append(base)
+        m = _MAT[mat]
+        for i in range(n - 1):
+            a, b = rings[i], rings[i + 1]
+            for j in range(sides):
+                k = (j + 1) % sides
+                self.faces.append((a + j, a + k, b + k, b + j))
+                self.face_materials.append(m)
+        if cap_tip:
+            tip = len(self.verts)
+            self.verts.append(add(points[-1], mul(tangents[-1], radii[-1])))
+            last = rings[-1]
+            for j in range(sides):
+                self.faces.append((last + j, last + (j + 1) % sides, tip))
+                self.face_materials.append(m)
+        if cap_base:
+            self.faces.append(tuple(rings[0] + j for j in reversed(range(sides))))
+            self.face_materials.append(m)
+        self._end("tube", start)
+
+    def blob(self, center, radii, mat, up=Z):
+        """Low-poly ellipsoid (icosahedron) for crown clumps; radii = (horizontal, horizontal, vertical)."""
+        start = self._begin()
+        t = (1 + math.sqrt(5)) / 2
+        raw = [(-1, t, 0), (1, t, 0), (-1, -t, 0), (1, -t, 0), (0, -1, t), (0, 1, t),
+               (0, -1, -t), (0, 1, -t), (t, 0, -1), (t, 0, 1), (-t, 0, -1), (-t, 0, 1)]
+        faces = [(0, 11, 5), (0, 5, 1), (0, 1, 7), (0, 7, 10), (0, 10, 11), (1, 5, 9), (5, 11, 4), (11, 10, 2),
+                 (10, 7, 6), (7, 1, 8), (3, 9, 4), (3, 4, 2), (3, 2, 6), (3, 6, 8), (3, 8, 9), (4, 9, 5),
+                 (2, 4, 11), (6, 2, 10), (8, 6, 7), (9, 8, 1)]
+        base = len(self.verts)
+        for v in raw:
+            u = norm(v)
+            self.verts.append(add(center, (u[0] * radii[0], u[1] * radii[1], u[2] * radii[2])))
+        m = _MAT[mat]
+        for f in faces:
+            pts = [self.verts[base + i] for i in f]
+            nrm = _newell(pts)
+            fc = [sum(p[k] for p in pts) / 3 for k in range(3)]
+            out = sum(nrm[k] * (fc[k] - center[k]) for k in range(3)) >= 0
+            self.faces.append(tuple(base + i for i in (f if out else tuple(reversed(f)))))
+            self.face_materials.append(m)
+        self._end("blob", start)
+
+    def card(self, pts, mat):
+        """A flat, one-sided polygon (leaf, needle spray, frond strip). Blender renders both sides."""
+        start = self._begin()
+        base = len(self.verts)
+        self.verts += [tuple(p) for p in pts]
+        self.faces.append(tuple(range(base, base + len(pts))))
+        self.face_materials.append(_MAT[mat])
+        self._end("card", start)
+
+    # -- queries
+    def bbox(self, placement=None):
+        pts = self.verts if placement is None else [transform_point(v, placement) for v in self.verts]
+        xs, ys, zs = zip(*pts)
+        return min(xs), max(xs), min(ys), max(ys), min(zs), max(zs)
+
+    def counts(self):
+        out = {"tube": 0, "blob": 0, "card": 0}
+        for kind, *_ in self.parts:
+            out[kind] += 1
+        return out
+
+
+def transform_point(v, placement):
+    x, y, z = v
+    a = math.radians(placement.get("rotation_deg", 0.0))
+    s = placement.get("scale", 1.0)
+    ca, sa = math.cos(a), math.sin(a)
+    return (placement.get("x", 0.0) + s * (ca * x - sa * y), placement.get("y", 0.0) + s * (sa * x + ca * y), s * z)
+
+
+# ------------------------------------------------------------------- growth
+class Stem:
+    __slots__ = ("points", "radii", "level", "length", "children")
+
+    def __init__(self, points, radii, level, length):
+        self.points, self.radii, self.level, self.length = points, radii, level, length
+        self.children = []
+
+    def at(self, t):
+        """Point, tangent and radius at fraction t of the stem's length."""
+        n = len(self.points) - 1
+        f = min(max(t, 0.0), 1.0) * n
+        i = min(int(f), n - 1)
+        u = f - i
+        p = add(mul(self.points[i], 1 - u), mul(self.points[i + 1], u))
+        d = norm(sub(self.points[i + 1], self.points[i]))
+        r = self.radii[i] * (1 - u) + self.radii[i + 1] * u
+        return p, d, r
+
+
+def _grow(start, direction, total, segments, curve_deg, gravitropism, wobble_deg, rng, r0, r1, z_max=math.inf):
+    """Grow a polyline: per segment, bend by curve (towards the vertical plane), drift with
+    gravitropism, and kink randomly by wobble. Growth stops at the ground and at z_max (the plant's
+    height), so drooping branches never pass through the ground and no branch overshoots the crown."""
+    pts, radii = [start], [r0]
+    d = norm(direction)
+    seg = total / segments
+    bend = math.radians(curve_deg) / segments
+    p = start
+    for i in range(segments):
+        if wobble_deg:
+            d = norm(rotate(d, perp(d) if rng is None else rotate(perp(d), d, rng.uniform(0, 2 * math.pi)),
+                            math.radians(rng.uniform(-wobble_deg, wobble_deg)) if rng else 0.0))
+        if bend:
+            axis = cross(d, Z)
+            if length(axis) > 1e-6:
+                d = norm(rotate(d, norm(axis), bend))
+        if gravitropism:
+            d = norm(add(d, mul(Z, gravitropism * 0.35)))
+        nxt = add(p, mul(d, seg))
+        if nxt[2] < 0.05 or nxt[2] > z_max:
+            limit = 0.05 if nxt[2] < 0.05 else z_max
+            f = (limit - p[2]) / (nxt[2] - p[2]) if nxt[2] != p[2] else 0.0
+            if f > 0.05:  # keep the part of the segment inside the bounds, then stop
+                pts.append(add(p, mul(sub(nxt, p), f)))
+                radii.append(r0 + (r1 - r0) * (i + f) / segments)
+            break
+        p = nxt
+        pts.append(p)
+        radii.append(r0 + (r1 - r0) * (i + 1) / segments)
+    if len(pts) == 1:  # could not grow at all: a stub so the stem still has a direction
+        pts.append(add(start, mul(norm(direction), min(seg, 0.05))))
+        radii.append(r1)
+    return pts, radii
+
+
+def _child_direction(parent_dir, azimuth, down_deg):
+    axis = rotate(perp(parent_dir), parent_dir, azimuth)
+    return norm(rotate(parent_dir, axis, math.radians(down_deg)))
+
+
+def grow_skeleton(spec, rng, reach_scale=1.0, z_max=None):
+    """All stems of a plant (trunks first, then each branch level). reach_scale multiplies the
+    level-1 branch reach; build_plant calibrates it so the crown width matches the spec."""
+    H = spec["height"]
+    arche = spec["archetype"]
+    crown_base = spec["trunk_ratio"] * H
+    crown_radius = spec["crown_width_ratio"] * H / 2 * reach_scale
+    r_base = spec["trunk_radius"]
+    z_max = H if z_max is None else z_max
+    stems_out = []
+    trunks = []
+    n_stems = spec["stems"]
+    lean = math.radians(spec["trunk_lean"])
+    lean_az = rng.uniform(0, 2 * math.pi)
+    for s in range(n_stems):
+        if n_stems > 1:  # shrubs and multi-stem trees fan out from the base, within half the crown radius
+            az = 2 * math.pi * s / n_stems + rng.uniform(-0.3, 0.3)
+            stem_len = H * (0.85 if arche == "shrub" else 0.97)
+            max_tilt = math.asin(min(max(0.5 * spec["crown_width_ratio"] * H / 2 / stem_len, 0.05), 0.6))
+            tilt = rng.uniform(0.5, 1.0) * max_tilt
+            start = (math.cos(az) * r_base * 2, math.sin(az) * r_base * 2, 0.0)
+        else:
+            az, tilt, start = lean_az, lean, (0.0, 0.0, 0.0)
+        d0 = (math.sin(tilt) * math.cos(az), math.sin(tilt) * math.sin(az), math.cos(tilt))
+        L = H * (0.97 if arche in ("broadleaf", "conifer") else 0.85 if arche == "shrub" else spec["trunk_ratio"])
+        L /= max(d0[2], 0.5)
+        segs = max(6, min(16, int(L / 1.0)))
+        r_top = r_base * (1 - spec["trunk_taper"]) + 0.01 * r_base
+        pts, radii = _grow(start, d0, L, segs, 0.0, 0.0, spec["trunk_wobble"] / math.sqrt(segs), rng, r_base, r_top,
+                           z_max=z_max)
+        trunk = Stem(pts, radii, 0, L)
+        trunks.append(trunk)
+        stems_out.append(trunk)
+
+    parents = trunks
+    for lvl, level in enumerate(spec["levels"], start=1):
+        nxt = []
+        for parent in parents:
+            n = level["children"]
+            if n == 0:
+                continue
+            if lvl == 1:
+                z0 = crown_base
+                t_lo = min(max(z0 / max(parent.points[-1][2], 1e-6), 0.02), 0.95)
+                t_hi = 0.97
+            else:
+                t_lo, t_hi = 0.25, 0.95
+            phase = rng.uniform(0, 2 * math.pi)
+            for k in range(n):
+                t = t_lo + (t_hi - t_lo) * (k + 0.5) / n + rng.uniform(-0.3, 0.3) * (t_hi - t_lo) / n
+                p, pdir, pr = parent.at(t)
+                az = phase + math.radians(spec["phyllotaxis"]) * k + rng.uniform(-0.25, 0.25)
+                down = level["down_angle"] + rng.uniform(-level["down_angle_var"], level["down_angle_var"])
+                d = _child_direction(pdir, az, down)
+                if lvl == 1:
+                    crown_len = max(H - crown_base, 1e-6)
+                    r = (H - p[2]) / crown_len   # 1 at the crown base, 0 at the top
+                    reach = crown_radius * shape_ratio(spec["crown_shape"], r)
+                    horiz = max(math.sqrt(d[0] ** 2 + d[1] ** 2), 0.35)
+                    L = reach / horiz
+                else:
+                    L = parent.length * level["length_ratio"] * (1.15 - 0.6 * t)
+                L *= rng.uniform(0.85, 1.15)
+                if L < 0.02:
+                    continue
+                r0 = max(min(pr * 0.8, r_base * (L / max(H, 1e-6)) ** 1.2 * 1.6), 0.004)
+                pts, radii = _grow(p, d, L, level["segments"], level["curve"], spec["gravitropism"],
+                                   3.0, rng, r0, r0 * 0.3, z_max=z_max)
+                L = sum(length(sub(pts[i + 1], pts[i])) for i in range(len(pts) - 1))
+                child = Stem(pts, radii, lvl, L)
+                parent.children.append(child)
+                stems_out.append(child)
+                nxt.append(child)
+        parents = nxt
+    return stems_out
+
+
+# ------------------------------------------------------------------ foliage
+def _leaf(g, p, d, size, rng, mat):
+    """Diamond leaf card at p, roughly along direction d, randomly rolled."""
+    side = rotate(perp(d), d, rng.uniform(0, 2 * math.pi))
+    along = norm(add(d, mul(side, 0.6)))
+    w = cross(along, side)
+    a = p
+    tip = add(p, mul(along, size))
+    mid = add(p, mul(along, size * 0.45))
+    left, right = add(mid, mul(w, size * 0.3)), sub(mid, mul(w, size * 0.3))
+    g.card([a, left, tip, right], mat)
+
+
+def _needles(g, p, d, size, rng, mat):
+    """Needle spray: two crossed narrow cards along the twig."""
+    side = rotate(perp(d), d, rng.uniform(0, math.pi))
+    up = cross(d, side)
+    for v in (side, up):
+        a, b = add(p, mul(v, size * 0.3)), sub(p, mul(v, size * 0.3))
+        g.card([b, a, add(a, mul(d, size)), add(b, mul(d, size))], mat)
+
+
+def _frond(g, top, azimuth, size, spec, rng, mat, segments):
+    """Palm frond: an arched strip that rises then droops, widest in the middle."""
+    elev0 = math.radians(rng.uniform(25, 55))
+    droop = math.radians(rng.uniform(70, 110))
+    seg = size / segments
+    p, spine = top, [top]
+    for i in range(segments):
+        e = elev0 - droop * (i + 0.5) / segments
+        d = (math.cos(e) * math.cos(azimuth), math.cos(e) * math.sin(azimuth), math.sin(e))
+        p = add(p, mul(d, seg))
+        spine.append(p)
+    side = (-math.sin(azimuth), math.cos(azimuth), 0.0)
+    for i in range(segments):
+        t0, t1 = i / segments, (i + 1) / segments
+        w0, w1 = size * 0.16 * math.sin(math.pi * t0) + 0.02, size * 0.16 * math.sin(math.pi * t1) + 0.02
+        a, b = spine[i], spine[i + 1]
+        for s in (1, -1):  # two halves, slightly folded downwards (V shape)
+            fold = (0.0, 0.0, -0.25)
+            oa = add(a, mul(add(mul(side, s), fold), w0))
+            ob = add(b, mul(add(mul(side, s), fold), w1))
+            g.card([a, b, ob, oa] if s > 0 else [a, oa, ob, b], mat)
+
+
+def _foliage_material(rng, spec):
+    return "leaf_alt" if rng.random() < spec["leaves"]["alt_fraction"] else "leaf"
+
+
+def _skeleton_width(stems):
+    xs = [p[0] for s in stems for p in s.points]
+    ys = [p[1] for s in stems for p in s.points]
+    return max(max(xs) - min(xs), max(ys) - min(ys))
+
+
+def _foliage_margin(spec):
+    """How far foliage reaches beyond the branch tips (m), for width and height calibration."""
+    lv = spec["leaves"]
+    if spec.get("detail", "full") == "lowpoly":
+        return 0.12 * spec["crown_width_ratio"] * spec["height"]
+    return lv["size"] * (4.0 * 0.9 if lv["type"] == "broad" else 0.8)
+
+
+def calibrated_skeleton(spec):
+    """Grow the skeleton so the finished plant's width and height match the spec: grow, measure the
+    branch width plus the foliage margin, rescale the branch reach, and regrow (same seed)."""
+    H = spec["height"]
+    margin = _foliage_margin(spec) if spec["leaves"]["density"] > 0 else 0.0
+    z_max = max(H - 0.6 * margin, 0.5 * H)
+    if spec["archetype"] == "palm":  # palm width comes from the fronds, not branches
+        return grow_skeleton(spec, random.Random(spec["seed"]), 1.0, z_max)
+    target = spec["crown_width_ratio"] * H
+    scale = 1.0
+    for _ in range(3):
+        stems = grow_skeleton(spec, random.Random(spec["seed"]), scale, z_max)
+        width = _skeleton_width(stems) + 2 * 0.6 * margin
+        if abs(width - target) < 0.03 * target:
+            break
+        scale *= min(max(target / max(width, 1e-6), 0.4), 2.5)
+    return grow_skeleton(spec, random.Random(spec["seed"]), scale, z_max)
+
+
+def build_plant(spec):
+    """Grow and mesh a plant. Returns (geometry, stats)."""
+    g = Geometry()
+    stems = calibrated_skeleton(spec)
+    low = spec.get("detail", "full") == "lowpoly"
+    lv = spec["leaves"]
+    H = spec["height"]
+    stats = {"stems": len(stems), "leaves": 0, "clumps": 0, "fronds": 0}
+
+    # branches: low-poly drops thin twigs and uses fewer sides
+    for st in stems:
+        if low and st.level >= 2:
+            continue
+        sides = (6 if st.level == 0 else 5 if st.level == 1 else 4) if not low else (5 if st.level == 0 else 3)
+        if st.radii[0] < 0.006 and not low:
+            sides = 3
+        g.tube(st.points, st.radii, sides, "bark", cap_base=(st.level == 0), cap_tip=True)
+
+    foliage_rng = random.Random(spec["seed"] * 7919 + 1)
+    if spec["archetype"] == "palm":
+        top = stems[0].points[-1]
+        n = max(3, round(6 + 14 * lv["density"]))
+        for k in range(n):
+            az = 2 * math.pi * k / n + foliage_rng.uniform(-0.2, 0.2)
+            _frond(g, top, az, lv["size"] * foliage_rng.uniform(0.85, 1.1), spec, foliage_rng,
+                   _foliage_material(foliage_rng, spec), 3 if low else 8)
+            stats["fronds"] += 1
+        return g, stats
+
+    terminals = [s for s in stems if not s.children and s.level > 0]
+    if not terminals:  # no branches at all: leaves on the trunk tops
+        terminals = [s for s in stems if s.level == 0]
+    if low:
+        # crown clumps on the main branches. Size from crown volume: N clumps of radius r fill about a
+        # third of the crown envelope, so slender and wide crowns both look full.
+        crown_r = spec["crown_width_ratio"] * H / 2
+        crown_len = max(H * (1 - spec["trunk_ratio"]), 0.3)
+        main = [s for s in stems if s.level == 1] or terminals
+        ts = [0.6, 1.0] if len(main) < 20 else [0.85]
+        n_clumps = max(len(main) * len(ts), 1)
+        size = max((0.5 * crown_r * crown_r * crown_len / n_clumps) ** (1 / 3), lv["size"] * 2)
+        weeping = spec["gravitropism"] < -0.5
+        for st in main:
+            for t in ts:
+                if foliage_rng.random() > 0.35 + 0.65 * lv["density"]:
+                    continue
+                p, _, _ = st.at(t)
+                r = size * foliage_rng.uniform(0.8, 1.15)
+                if weeping:  # curtains of foliage hanging below the branch
+                    rz = r * 1.9
+                    p = (p[0], p[1], max(p[2] - rz * 0.6, rz))   # bottom of the clump stays above ground
+                    radii = (r * 0.8, r * 0.8, rz)
+                else:
+                    radii = (r, r, r * (0.6 if spec["archetype"] == "conifer" else 0.85))
+                g.blob(p, radii, _foliage_material(foliage_rng, spec))
+                stats["clumps"] += 1
+        if spec["archetype"] != "shrub":  # a cap on the leader so the crown has a top
+            top = max((s for s in stems if s.level == 0), key=lambda s: s.points[-1][2]).points[-1]
+            r = size * 0.85
+            g.blob(top, (r, r, r * 0.9), _foliage_material(foliage_rng, spec))
+            stats["clumps"] += 1
+        return g, stats
+
+    # full detail: foliage cards on the terminal branches. A broad-leaf card stands for a small
+    # cluster of leaves (CLUSTER x leaf size), so crowns read as full at any viewing distance.
+    CLUSTER = 4.0
+    budget = 6000   # cluster points; broad leaves place 3 cards per point
+    card = lv["size"] * (CLUSTER if lv["type"] == "broad" else 1.0)
+    spacing = card * (0.35 if lv["type"] == "broad" else 0.22)
+    per_stem = [int(st.length * 0.75 / max(spacing, 1e-3) * lv["density"]) + (1 if lv["density"] > 0 else 0)
+                for st in terminals]
+    scale = min(1.0, budget / (sum(per_stem) or 1))
+    # the top of each trunk (the leader) carries foliage too, so the crown has no bare spike
+    if spec["archetype"] in ("broadleaf", "shrub") and lv["density"] > 0 and any(s.level > 0 for s in terminals):
+        for tr in (s for s in stems if s.level == 0):
+            top = Stem(tr.points[-3:], tr.radii[-3:], 0, tr.length * 2 / max(len(tr.points) - 1, 1))
+            terminals.append(top)
+            per_stem.append(int(top.length * 0.75 / max(spacing, 1e-3) * lv["density"]) + (1 if lv["density"] > 0 else 0))
+    for st, n in zip(terminals, per_stem):
+        n = max(int(round(n * scale)), 1 if lv["density"] > 0 else 0)
+        for k in range(n):
+            t = 0.25 + 0.75 * (k + foliage_rng.random()) / max(n, 1)
+            p, d, _ = st.at(t)
+            p = (p[0], p[1], max(p[2], card * 0.7))   # cards near the ground stay above it
+            mat = _foliage_material(foliage_rng, spec)
+            if lv["type"] == "needle":
+                _needles(g, p, d, card * foliage_rng.uniform(0.8, 1.1), foliage_rng, mat)
+                stats["leaves"] += 1
+            else:
+                for _ in range(3):  # a small cluster of cards around the twig
+                    off = (foliage_rng.uniform(-1, 1), foliage_rng.uniform(-1, 1), foliage_rng.uniform(-1, 1))
+                    _leaf(g, add(p, mul(off, card * 0.45)), d, card * foliage_rng.uniform(0.8, 1.2), foliage_rng, mat)
+                    stats["leaves"] += 1
+    return g, stats

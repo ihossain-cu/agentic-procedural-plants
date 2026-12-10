@@ -1,0 +1,43 @@
+{
+  "archetype": "broadleaf",
+  "crown_shape": "hemispherical",
+  "height": 11.0,
+  "crown_width_ratio": 1.0,
+  "trunk_ratio": 0.3,
+  "trunk_radius": 0.35,
+  "trunk_taper": 0.85,
+  "trunk_lean": 0.0,
+  "trunk_wobble": 10.0,
+  "stems": 1,
+  "levels": [
+    {
+      "children": 12,
+      "down_angle": 55.0,
+      "down_angle_var": 10.0,
+      "length_ratio": 0.5,
+      "curve": -20.0,
+      "segments": 4
+    },
+    {
+      "children": 8,
+      "down_angle": 30.0,
+      "down_angle_var": 10.0,
+      "length_ratio": 0.9,
+      "curve": -40.0,
+      "segments": 8
+    }
+  ],
+  "phyllotaxis": 137.5,
+  "gravitropism": -0.85,
+  "leaves": {
+    "type": "broad",
+    "density": 0.8,
+    "size": 0.1,
+    "color": "#8aa34a",
+    "color_alt": "#a6b85a",
+    "alt_fraction": 0.3
+  },
+  "bark_color": "#5b4636",
+  "seed": 0,
+  "detail": "full"
+}

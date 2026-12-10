@@ -1,0 +1,60 @@
+{
+  "noise_floor": {
+    "maple": 0.85,
+    "oak": 0.727,
+    "birch": 0.828,
+    "poplar": 0.846,
+    "willow": 0.791,
+    "pine": 0.859,
+    "palm": 0.637,
+    "shrub": 0.843
+  },
+  "noise_floor_min": {
+    "maple": 0.815,
+    "oak": 0.655,
+    "birch": 0.786,
+    "poplar": 0.803,
+    "willow": 0.716,
+    "pine": 0.814,
+    "palm": 0.583,
+    "shrub": 0.805
+  },
+  "within_mean": 0.798,
+  "between_mean": 0.427,
+  "closest_pairs": {
+    "oak-shrub": 0.6871,
+    "poplar-pine": 0.6213666666666666,
+    "maple-oak": 0.6141,
+    "willow-shrub": 0.6081166666666666,
+    "birch-pine": 0.5834
+  },
+  "identified": "38/40",
+  "features": {
+    "aspect": {
+      "within_sd": 0.0239,
+      "between_sd": 0.3396,
+      "ratio": 14.2
+    },
+    "crown_base": {
+      "within_sd": 0.0212,
+      "between_sd": 0.2291,
+      "ratio": 10.8
+    },
+    "density": {
+      "within_sd": 0.0175,
+      "between_sd": 0.1126,
+      "ratio": 6.4
+    },
+    "low_foliage_share": {
+      "within_sd": 0.0402,
+      "between_sd": 0.0831,
+      "ratio": 2.1
+    },
+    "widest_at": {
+      "within_sd": 0.1515,
+      "between_sd": 0.175,
+      "ratio": 1.2
+    }
+  },
+  "renderer": "blender"
+}

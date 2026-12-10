@@ -1,0 +1,43 @@
+{
+  "archetype": "conifer",
+  "crown_shape": "conical",
+  "height": 18.0,
+  "crown_width_ratio": 0.38,
+  "trunk_ratio": 0.2,
+  "trunk_radius": 0.3,
+  "trunk_taper": 0.85,
+  "trunk_lean": 0.0,
+  "trunk_wobble": 2.0,
+  "stems": 1,
+  "levels": [
+    {
+      "children": 40,
+      "down_angle": 85.0,
+      "down_angle_var": 6.0,
+      "length_ratio": 0.5,
+      "curve": -10.0,
+      "segments": 4
+    },
+    {
+      "children": 6,
+      "down_angle": 50.0,
+      "down_angle_var": 10.0,
+      "length_ratio": 0.35,
+      "curve": 0.0,
+      "segments": 2
+    }
+  ],
+  "phyllotaxis": 72.0,
+  "gravitropism": 0.0,
+  "leaves": {
+    "type": "needle",
+    "density": 0.8,
+    "size": 0.5,
+    "color": "#2c4a2a",
+    "color_alt": "#36573a",
+    "alt_fraction": 0.3
+  },
+  "bark_color": "#5a4232",
+  "seed": 0,
+  "detail": "full"
+}
