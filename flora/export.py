@@ -17,25 +17,37 @@ import random
 
 from .benchmark import sample_target
 from .geometry import MATERIALS, build_plant
+from .materials import pbr_for
 from .preview import colors_of
 from .spec import PRESETS, Detail, PlantSpec, preset
 
 
-def raw_mesh(spec: PlantSpec | dict) -> dict:
-    """verts [[x,y,z]], faces [[i,...]], face_materials [k], materials [{role, color}], bbox, radius."""
+def raw_mesh(spec: PlantSpec | dict, textured: bool | None = None) -> dict:
+    """verts [[x,y,z]], faces [[i,...]], face_materials [k], materials [{role, color}], bbox, radius.
+    textured: also write "uvs" (one [u, v] per face corner: bark in metres, leaf cards 0-1) and a
+    "pbr" descriptor per material (flora.materials). By default only when the spec sets "bark"; the
+    vertices and faces are the same either way."""
     payload = spec.payload() if isinstance(spec, PlantSpec) else spec
-    g, stats = build_plant(payload)
+    textured = bool(payload.get("bark")) if textured is None else textured
+    g, stats = build_plant(payload, uvs=textured)
     colors = colors_of(payload)
     xs, ys, zs = zip(*g.verts)
-    return {
+    mats = [{"role": role, "color": colors[role]} for role in MATERIALS]
+    if textured:
+        for m in mats:
+            m["pbr"] = pbr_for(m["role"], m["color"], payload)
+    out = {
         "verts": [[round(c, 4) for c in v] for v in g.verts],
         "faces": [list(f) for f in g.faces],
         "face_materials": list(g.face_materials),
-        "materials": [{"role": role, "color": colors[role]} for role in MATERIALS],
+        "materials": mats,
         "bbox": [min(xs), max(xs), min(ys), max(ys), min(zs), max(zs)],
         "radius": max(max(abs(x), abs(y)) for x, y, _ in g.verts),   # crown reach from the trunk, for spacing
         "source": {"generator": "flora", "archetype": payload["archetype"], "stats": stats},
     }
+    if textured:
+        out["uvs"] = [[[round(u, 4), round(v, 4)] for u, v in f] for f in g.uvs]
+    return out
 
 
 def catalog(species: dict[str, int], seed: int = 0, detail: str = "lowpoly", vary: bool = True) -> dict[str, PlantSpec]:

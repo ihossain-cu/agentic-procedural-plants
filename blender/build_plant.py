@@ -27,6 +27,9 @@ from mathutils import Vector
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from flora.geometry import MATERIALS, build_plant  # noqa: E402  (plain Python, no dependencies)
+from flora.materials import pbr_for  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pbr_materials  # noqa: E402  (procedural materials for Eevee / Cycles; Workbench keeps flat colours)
 
 
 def parse_args():
@@ -43,44 +46,21 @@ def parse_args():
     return p.parse_args(argv)
 
 
-def srgb_to_linear(c):
-    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
-
-
-def hex_to_rgba(hex_color):
-    h = hex_color.lstrip("#")
-    r, g, b = (int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
-    return (srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b), 1.0)
-
-
-class Materials:
-    """One Blender material per (role, colour), shared by every plant that uses it."""
-
-    def __init__(self):
-        self.cache = {}
-
-    def get(self, role, hex_color):
-        key = (role, hex_color.lower())
-        if key not in self.cache:
-            rgba = hex_to_rgba(hex_color)
-            mat = bpy.data.materials.new(f"{role}_{hex_color.lstrip('#')}")
-            mat.diffuse_color = rgba
-            mat.use_nodes = True
-            bsdf = mat.node_tree.nodes.get("Principled BSDF")
-            if bsdf is not None:
-                bsdf.inputs["Base Color"].default_value = rgba
-                bsdf.inputs["Roughness"].default_value = 0.9 if role == "bark" else 0.6
-            self.cache[key] = mat
-        return self.cache[key]
+class Materials(pbr_materials.Materials):
+    """One Blender material per (role, colour, bark), shared by every plant that uses it. A payload with
+    "bark" set is textured (UVs and procedural bark and leaves); otherwise flat colours, as before."""
 
     def for_spec(self, spec):
         colors = {"bark": spec["bark_color"], "leaf": spec["leaves"]["color"], "leaf_alt": spec["leaves"]["color_alt"]}
-        return [self.get(role, colors[role]) for role in MATERIALS]
+        textured = bool(spec.get("bark"))
+        return [self.get(role, colors[role], pbr_for(role, colors[role], spec) if textured else None)
+                for role in MATERIALS]
 
 
 def mesh_from_geometry(name, g, materials):
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(g.verts, [], g.faces)
+    pbr_materials.set_uvs(mesh, g.uvs)
     for mat in materials:
         mesh.materials.append(mat)
     mesh.polygons.foreach_set("material_index", g.face_materials)
@@ -192,7 +172,7 @@ def run_one(payload_path, out_dir, views, resolution, engine, save_blend=None):
     os.makedirs(out_dir, exist_ok=True)
     scene, coll = reset_scene()
     t0 = time.time()
-    g, stats = build_plant(spec)
+    g, stats = build_plant(spec, uvs=bool(spec.get("bark")))
     mesh = mesh_from_geometry("plant", g, Materials().for_spec(spec))
     place_object("plant", mesh, {}, coll)
     t_build = time.time() - t0
@@ -221,7 +201,7 @@ def run_scene(scene_path, out_dir, views, resolution, engine, save_blend=None):
     mats = Materials()
     meshes, geoms = {}, {}
     for key, payload in spec["meshes"].items():
-        g, _ = build_plant(payload)
+        g, _ = build_plant(payload, uvs=bool(payload.get("bark")))
         geoms[key] = g
         meshes[key] = mesh_from_geometry(f"mesh_{len(meshes)}", g, mats.for_spec(payload))
     bounds = [math.inf, -math.inf, math.inf, -math.inf, 0.0, 0.0]

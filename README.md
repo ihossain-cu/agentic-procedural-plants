@@ -195,6 +195,10 @@ specs = catalog({"oak": 3, "pine": 2}, seed=1)        # random low-poly varietie
 meshes = {key: raw_mesh(spec) for key, spec in specs.items()}
 ```
 
+**Textured plants (flora 0.6).** `raw_mesh(spec, textured=True)` also writes `uvs` (one [u, v] per face corner) and a `pbr` descriptor per material, in the format of the buildings project. Bark UVs run around the stem (metres of the base circumference) and along it (arc length); leaf cards, needle sprays and fronds use their own 0–1 space, and low-poly crown clumps a planar projection. The vertices and faces are identical with and without UVs (tested on every preset at both details). The bark style comes from the new optional `bark` field (smooth, furrowed, plated, peeling, ringed) or, when it is null, from the plant's kind: palms ringed, conifers plated, pale bark peeling, shrubs smooth, other trees furrowed. `blender/pbr_materials.py` turns these into procedural node trees for Eevee and Cycles; Workbench still uses the flat colours, so the measurements, seed studies and benchmark are unchanged (an oak rendered in Workbench before and after differs by 0 pixels). Low-poly plants stay within 2,000 faces. Building all 8 presets takes 0.18 s flat and 0.21 s textured at low detail, 0.42 s and 0.63 s at full detail.
+
+![Oak, birch, pine and palm with bark and leaf textures, Cycles](docs/materials_cycles.png)
+
 [agentic-procedural-buildings](https://github.com/ihossain-cu/agentic-procedural-buildings) uses this for street trees, parks and courtyards in its town scenes.
 
 ## Project layout
