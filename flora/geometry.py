@@ -65,6 +65,19 @@ def _newell(points):
     return nx, ny, nz
 
 
+def planar_uv(pts):
+    """A face projected onto its own plane, in metres: u horizontal, v up the face (plan x, y if level)."""
+    nx, ny, nz = _newell(pts)
+    n = math.sqrt(nx * nx + ny * ny + nz * nz)
+    h = math.hypot(nx, ny)
+    if n < 1e-12 or h < 1e-6 * n:
+        return [[p[0], p[1]] for p in pts]
+    tx, ty = -ny / h, nx / h
+    ux, uy, uz = nx / n, ny / n, nz / n
+    bx, by, bz = -uz * ty, uz * tx, ux * ty - uy * tx
+    return [[x * tx + y * ty, x * bx + y * by + z * bz] for x, y, z in pts]
+
+
 # ------------------------------------------------------------- crown shapes
 def shape_ratio(shape, r):
     """Relative branch length at crown position r (1 = crown base, 0 = top). Weber & Penn shapes."""
@@ -90,10 +103,11 @@ def shape_ratio(shape, r):
 class Geometry:
     """One mesh: vertices, faces, per-face materials, and primitive ranges by kind."""
 
-    def __init__(self):
+    def __init__(self, uvs=False):
         self.verts = []
         self.faces = []
         self.face_materials = []
+        self.uvs = [] if uvs else None   # with uvs=True: one [u, v] per face corner, parallel to faces
         self.parts = []  # (kind, first_vert, end_vert, first_face, end_face); kind: tube | blob | card
 
     def _begin(self):
@@ -120,12 +134,21 @@ class Geometry:
                 self.verts.append(add(p, add(mul(normal, r * math.cos(a)), mul(binormal, r * math.sin(a)))))
             rings.append(base)
         m = _MAT[mat]
+        uv = self.uvs
+        if uv is not None:      # bark: u around the stem (metres of the base circumference), v along it
+            circ = 2 * math.pi * radii[0]
+            us = [circ * j / sides for j in range(sides + 1)]
+            vs = [0.0]
+            for i in range(1, n):
+                vs.append(vs[-1] + length(sub(points[i], points[i - 1])))
         for i in range(n - 1):
             a, b = rings[i], rings[i + 1]
             for j in range(sides):
                 k = (j + 1) % sides
                 self.faces.append((a + j, a + k, b + k, b + j))
                 self.face_materials.append(m)
+                if uv is not None:
+                    uv.append([[us[j], vs[i]], [us[j + 1], vs[i]], [us[j + 1], vs[i + 1]], [us[j], vs[i + 1]]])
         if cap_tip:
             tip = len(self.verts)
             self.verts.append(add(points[-1], mul(tangents[-1], radii[-1])))
@@ -133,9 +156,15 @@ class Geometry:
             for j in range(sides):
                 self.faces.append((last + j, last + (j + 1) % sides, tip))
                 self.face_materials.append(m)
+                if uv is not None:
+                    uv.append([[us[j], vs[-1]], [us[j + 1], vs[-1]], [(us[j] + us[j + 1]) / 2, vs[-1] + radii[-1]]])
         if cap_base:
             self.faces.append(tuple(rings[0] + j for j in reversed(range(sides))))
             self.face_materials.append(m)
+            if uv is not None:   # the cut end: a disc in its own plane
+                r0 = radii[0]
+                uv.append([[r0 * math.cos(2 * math.pi * j / sides), r0 * math.sin(2 * math.pi * j / sides)]
+                           for j in reversed(range(sides))])
         self._end("tube", start)
 
     def blob(self, center, radii, mat, up=Z):
@@ -157,17 +186,23 @@ class Geometry:
             nrm = _newell(pts)
             fc = [sum(p[k] for p in pts) / 3 for k in range(3)]
             out = sum(nrm[k] * (fc[k] - center[k]) for k in range(3)) >= 0
-            self.faces.append(tuple(base + i for i in (f if out else tuple(reversed(f)))))
+            face = tuple(base + i for i in (f if out else tuple(reversed(f))))
+            self.faces.append(face)
             self.face_materials.append(m)
+            if self.uvs is not None:
+                self.uvs.append(planar_uv([self.verts[i] for i in face]))
         self._end("blob", start)
 
-    def card(self, pts, mat):
-        """A flat, one-sided polygon (leaf, needle spray, frond strip). Blender renders both sides."""
+    def card(self, pts, mat, uv=None):
+        """A flat, one-sided polygon (leaf, needle spray, frond strip). Blender renders both sides.
+        uv: the card's own 0-1 coordinates per corner (v from base to tip); planar in metres if None."""
         start = self._begin()
         base = len(self.verts)
         self.verts += [tuple(p) for p in pts]
         self.faces.append(tuple(range(base, base + len(pts))))
         self.face_materials.append(_MAT[mat])
+        if self.uvs is not None:
+            self.uvs.append([list(c) for c in uv] if uv is not None else planar_uv([tuple(p) for p in pts]))
         self._end("card", start)
 
     # -- queries
@@ -339,7 +374,7 @@ def _leaf(g, p, d, size, rng, mat):
     tip = add(p, mul(along, size))
     mid = add(p, mul(along, size * 0.45))
     left, right = add(mid, mul(w, size * 0.3)), sub(mid, mul(w, size * 0.3))
-    g.card([a, left, tip, right], mat)
+    g.card([a, left, tip, right], mat, ((0.5, 0.0), (0.0, 0.45), (0.5, 1.0), (1.0, 0.45)))
 
 
 def _needles(g, p, d, size, rng, mat):
@@ -348,7 +383,7 @@ def _needles(g, p, d, size, rng, mat):
     up = cross(d, side)
     for v in (side, up):
         a, b = add(p, mul(v, size * 0.3)), sub(p, mul(v, size * 0.3))
-        g.card([b, a, add(a, mul(d, size)), add(b, mul(d, size))], mat)
+        g.card([b, a, add(a, mul(d, size)), add(b, mul(d, size))], mat, ((0, 0), (1, 0), (1, 1), (0, 1)))
 
 
 def _frond(g, top, azimuth, size, spec, rng, mat, segments):
@@ -371,7 +406,10 @@ def _frond(g, top, azimuth, size, spec, rng, mat, segments):
             fold = (0.0, 0.0, -0.25)
             oa = add(a, mul(add(mul(side, s), fold), w0))
             ob = add(b, mul(add(mul(side, s), fold), w1))
-            g.card([a, b, ob, oa] if s > 0 else [a, oa, ob, b], mat)
+            if s > 0:
+                g.card([a, b, ob, oa], mat, ((0.5, t0), (0.5, t1), (1.0, t1), (1.0, t0)))
+            else:
+                g.card([a, oa, ob, b], mat, ((0.5, t0), (0.0, t0), (0.0, t1), (0.5, t1)))
 
 
 def _foliage_material(rng, spec):
@@ -411,9 +449,10 @@ def calibrated_skeleton(spec):
     return grow_skeleton(spec, random.Random(spec["seed"]), scale, z_max)
 
 
-def build_plant(spec):
-    """Grow and mesh a plant. Returns (geometry, stats)."""
-    g = Geometry()
+def build_plant(spec, uvs=False):
+    """Grow and mesh a plant. Returns (geometry, stats). uvs=True also writes texture coordinates
+    (g.uvs); the vertices and faces are the same either way."""
+    g = Geometry(uvs)
     stems = calibrated_skeleton(spec)
     low = spec.get("detail", "full") == "lowpoly"
     lv = spec["leaves"]

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import re
 from enum import Enum
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -96,6 +97,9 @@ class PlantSpecFields(BaseModel):
     gravitropism: float = Field(0.0, ge=-1.0, le=1.0, description="Branches bend up (+) or droop (-): -0.8 for weeping trees.")
     leaves: Leaves = Field(default_factory=Leaves)
     bark_color: str = "#5b4636"
+    bark: Optional[Literal["smooth", "furrowed", "plated", "peeling", "ringed"]] = Field(
+        None, description="Bark texture for textured renders; null = typical of the plant's kind (palms ringed, "
+                          "conifers plated, pale bark peeling, shrubs smooth, other trees furrowed).")
     seed: int = Field(0, ge=0, le=2**31 - 1)
 
     @field_validator("bark_color")
@@ -135,7 +139,10 @@ class PlantSpec(PlantSpecFields):
 
     def payload(self) -> dict:
         """Plain dict for the geometry code (which runs inside Blender without pydantic)."""
-        return self.model_dump(mode="json")
+        out = self.model_dump(mode="json")
+        if out.get("bark") is None:      # absent unless set, so payloads (and their hashes) stay as they were
+            out.pop("bark", None)
+        return out
 
 
 def validate_spec(data: dict) -> tuple[PlantSpec | None, list[str]]:
