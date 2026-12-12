@@ -30,6 +30,9 @@ class Archetype(str, Enum):
     conifer = "conifer"       # pine, spruce: straight central trunk, whorls of branches, needles
     palm = "palm"             # unbranched trunk, crown of fronds
     shrub = "shrub"           # several stems from the ground, no clear trunk
+    grass = "grass"           # a tuft of arching blades from one point; optional flower plumes (flora 0.7)
+    bamboo = "bamboo"         # a clump of straight, unbranched culms with leafy twigs up top (flora 0.7)
+    hedge = "hedge"           # a clipped hedge of a given length along x (flora 0.7)
 
 
 class CrownShape(str, Enum):
@@ -46,6 +49,7 @@ class LeafType(str, Enum):
     broad = "broad"
     needle = "needle"
     frond = "frond"
+    blade = "blade"          # grass blades (grass only)
 
 
 class Detail(str, Enum):
@@ -77,7 +81,8 @@ def _hex_check(v):
 class Leaves(BaseModel):
     type: LeafType = LeafType.broad
     density: float = Field(0.6, ge=0.0, le=1.0, description="0 = bare, 1 = dense foliage.")
-    size: float = Field(0.12, ge=0.01, le=6.0, description="Leaf length (m); needle-spray or frond length for those types.")
+    size: float = Field(0.12, ge=0.01, le=6.0, description="Leaf length (m); needle-spray or frond length for those types; "
+                                                          "blade width at the base for grass.")
     color: str = "#4f7f2f"
     color_alt: str = Field("#6b9a3c", description="Second foliage colour, mixed in for variation.")
     alt_fraction: float = Field(0.3, ge=0.0, le=1.0)
@@ -124,6 +129,14 @@ class Fruit(BaseModel):
         return _hex_check(v)
 
 
+class Hedge(BaseModel):
+    """A clipped hedge: shrubs planted in a row along x and clipped to a profile. Height is the hedge's height and
+    crown_width_ratio its depth / height."""
+    length: float = Field(3.0, ge=0.5, le=12.0, description="Length of the hedge along x (m).")
+    profile: Literal["box", "rounded"] = Field("box", description="Clipped flat-sided and flat-topped (box) or "
+                                                                  "with a rounded top (rounded).")
+
+
 class PlantSpecFields(BaseModel):
     archetype: Archetype = Archetype.broadleaf
     crown_shape: CrownShape = CrownShape.spherical
@@ -134,7 +147,8 @@ class PlantSpecFields(BaseModel):
     trunk_taper: float = Field(0.85, ge=0.0, le=1.0, description="0 = cylinder, 1 = tapers to a point.")
     trunk_lean: float = Field(0.0, ge=0, le=30, description="Lean of the trunk from vertical (deg).")
     trunk_wobble: float = Field(5.0, ge=0, le=30, description="Random kinks along the trunk (deg).")
-    stems: int = Field(1, ge=1, le=12, description="Stems from the ground (shrubs and multi-stem trees).")
+    stems: int = Field(1, ge=1, le=40, description="Stems from the ground (shrubs and multi-stem trees, up to 12; "
+                                                   "bamboo culms, up to 40). Hedges set their own from the length.")
     levels: list[BranchLevel] = Field(default_factory=lambda: [BranchLevel(), BranchLevel(children=6, down_angle=40, length_ratio=0.45)],
                                       max_length=3)
     phyllotaxis: float = Field(137.5, ge=0, le=360, description="Rotation between successive branches around the parent (deg).")
@@ -150,6 +164,7 @@ class PlantSpecFields(BaseModel):
                           "Flowers and fruit show only in their season.")
     flowers: Optional[Flowers] = Field(None, description="Blossom; null = none.")
     fruit: Optional[Fruit] = Field(None, description="Fruit; null = none.")
+    hedge: Optional[Hedge] = Field(None, description="Length and profile; required for archetype hedge, else null.")
     seed: int = Field(0, ge=0, le=2**31 - 1)
 
     @field_validator("bark_color")
@@ -166,7 +181,27 @@ class PlantSpec(PlantSpecFields):
     @model_validator(mode="after")
     def _check(self) -> "PlantSpec":
         errs = []
-        if self.archetype == Archetype.palm:
+        a = self.archetype
+        if a == Archetype.grass:
+            if self.levels:
+                errs.append("grasses have no branch levels: set levels to []")
+            if self.leaves.type != LeafType.blade:
+                errs.append("grasses need leaves.type 'blade'")
+            if self.fruit is not None:
+                errs.append("grasses cannot carry fruit (flowers become plumes): set fruit to null")
+        elif self.leaves.type == LeafType.blade:
+            errs.append("leaves.type 'blade' is only for grasses")
+        if a == Archetype.hedge and self.hedge is None:
+            errs.append("a hedge needs hedge: {length, profile}")
+        if a != Archetype.hedge and self.hedge is not None:
+            errs.append(f"hedge is only for archetype hedge: set it to null (archetype is {a.value})")
+        if a in (Archetype.bamboo, Archetype.hedge) and self.leaves.type != LeafType.broad:
+            errs.append(f"{a.value} needs leaves.type 'broad'")
+        if self.stems > 12 and a != Archetype.bamboo:
+            errs.append(f"at most 12 stems (only bamboo has up to 40); got {self.stems}")
+        if a == Archetype.grass:
+            pass
+        elif self.archetype == Archetype.palm:
             if self.levels:
                 errs.append("palms have no branch levels: set levels to []")
             if self.leaves.type != LeafType.frond:
@@ -175,12 +210,14 @@ class PlantSpec(PlantSpecFields):
             errs.append("leaves.type 'frond' is only for palms")
         if self.archetype == Archetype.conifer and self.leaves.type != LeafType.needle:
             errs.append("conifers need leaves.type 'needle'")
-        if self.archetype != Archetype.palm and not self.levels:
+        if self.archetype not in (Archetype.palm, Archetype.grass) and not self.levels:
             errs.append("trees and shrubs need at least one branch level")
         if self.archetype == Archetype.shrub and self.trunk_ratio > 0.3:
             errs.append("shrubs branch low: trunk_ratio must be at most 0.3")
         if self.stems > 1 and self.archetype in (Archetype.conifer, Archetype.palm):
             errs.append("conifers and palms have a single stem")
+        if a == Archetype.hedge and self.trunk_ratio > 0.3:
+            errs.append("hedges are leafy to the ground: trunk_ratio must be at most 0.3")
         if self.leaves.shape is not None and self.leaves.type != LeafType.broad:
             errs.append(f"leaves.shape is for broad leaves only ({self.leaves.type.value} leaves have their own shape): "
                         "set it to null")
@@ -205,7 +242,7 @@ class PlantSpec(PlantSpecFields):
         return out
 
 
-OPTIONAL_KEYS = ("bark", "season", "flowers", "fruit")
+OPTIONAL_KEYS = ("bark", "season", "flowers", "fruit", "hedge")
 OPTIONAL_LEAF_KEYS = ("shape", "evergreen", "autumn_color")
 
 
@@ -342,6 +379,41 @@ PRESETS: dict[str, dict] = {
         leaves=dict(type="broad", shape="ovate", density=0.95, size=0.02, color="#3a6630", color_alt="#4c7a36",
                     evergreen=True),
     ),
+    # ---- flora 0.7: grasses, bamboo, hedges
+    "grass": dict(
+        archetype="grass", crown_shape="spherical", height=0.8, crown_width_ratio=1.1, trunk_ratio=0.0,
+        trunk_radius=0.02, trunk_wobble=0, gravitropism=-0.4, levels=[],
+        leaves=dict(type="blade", density=0.7, size=0.012, color="#6f8f3a", color_alt="#8da24c"), bark_color="#7a7a4a",
+    ),
+    "pampas": dict(
+        archetype="grass", crown_shape="spherical", height=2.6, crown_width_ratio=0.8, trunk_ratio=0.0,
+        trunk_radius=0.03, trunk_wobble=0, gravitropism=-0.6, levels=[],
+        leaves=dict(type="blade", density=0.8, size=0.015, color="#6d8048", color_alt="#8a9660"),
+        flowers=dict(density=0.5, size=0.12, color="#e8dcc0", bloom="summer"), bark_color="#b8a878",
+    ),
+    "bamboo": dict(
+        archetype="bamboo", crown_shape="tapered_columnar", height=9.0, crown_width_ratio=0.45, trunk_ratio=0.45,
+        trunk_radius=0.05, trunk_taper=0.4, trunk_wobble=2, stems=22, gravitropism=-0.2,
+        levels=[_lv(children=7, down_angle=55, down_angle_var=10, curve=-20, segments=3),
+                _lv(children=3, down_angle=40, length_ratio=0.5, segments=2)],
+        leaves=dict(type="broad", shape="lanceolate", density=0.8, size=0.12, color="#5c8a34", color_alt="#77a044",
+                    evergreen=True),
+        bark_color="#7f9a4a", bark="ringed",
+    ),
+    "box_hedge": dict(
+        archetype="hedge", crown_shape="columnar", height=1.0, crown_width_ratio=0.7, trunk_ratio=0.0,
+        trunk_radius=0.03, trunk_wobble=10, hedge=dict(length=3.0, profile="box"),
+        levels=[_lv(children=8, down_angle=45, curve=-5), _lv(children=4, down_angle=40, length_ratio=0.5, segments=2)],
+        leaves=dict(type="broad", shape="ovate", density=1.0, size=0.025, color="#34592a", color_alt="#436a32",
+                    evergreen=True),
+    ),
+    "privet_hedge": dict(
+        archetype="hedge", crown_shape="columnar", height=1.8, crown_width_ratio=0.5, trunk_ratio=0.0,
+        trunk_radius=0.04, trunk_wobble=10, hedge=dict(length=4.0, profile="rounded"),
+        levels=[_lv(children=9, down_angle=40, curve=-5), _lv(children=4, down_angle=40, length_ratio=0.5, segments=2)],
+        leaves=dict(type="broad", shape="ovate", density=1.0, size=0.035, color="#3c6a2c", color_alt="#4d7c36",
+                    evergreen=True),
+    ),
 }
 
 # The species of the plant-reconstruction benchmark, seed study and gallery: the eight of flora <= 0.6.
@@ -375,8 +447,9 @@ class StructureFields(BaseModel):
     trunk_radius: float = Field(..., ge=0.01, le=2.0)
     trunk_taper: float = Field(0.85, ge=0.0, le=1.0)
     trunk_lean: float = Field(0.0, ge=0, le=30)
-    stems: int = Field(1, ge=1, le=12)
+    stems: int = Field(1, ge=1, le=40)
     leaf_type: LeafType
+    hedge: Optional[Hedge] = Field(None, description="Hedges only: length (m) and profile (box or rounded).")
 
 
 class FoliageFields(BaseModel):
@@ -396,12 +469,14 @@ class FoliageFields(BaseModel):
     fruit: Optional[Fruit] = Field(None, description="Visible fruit (not on conifers or palms); null = none.")
 
 
-TEMPLATES = {"broadleaf": "maple", "conifer": "pine", "palm": "palm", "shrub": "shrub"}
+TEMPLATES = {"broadleaf": "maple", "conifer": "pine", "palm": "palm", "shrub": "shrub", "grass": "grass",
+             "bamboo": "bamboo", "hedge": "box_hedge"}
+LEAF_TYPE_OF = {"conifer": "needle", "palm": "frond", "grass": "blade"}   # every other archetype: broad
 
 
 def structure_of(spec: dict) -> dict:
     keys = StructureFields.model_fields.keys() - {"leaf_type"}
-    return {**{k: spec[k] for k in keys}, "leaf_type": spec["leaves"]["type"]}
+    return {**{k: spec.get(k) for k in keys}, "leaf_type": spec["leaves"]["type"]}
 
 
 def foliage_of(spec: dict) -> dict:

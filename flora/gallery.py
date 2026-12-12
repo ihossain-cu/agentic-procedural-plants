@@ -4,7 +4,8 @@
     python -m flora.gallery --only park_full # just the high-detail park images
 
 docs/gallery.png          the eight benchmark species: full detail (top row) and low-poly (bottom row)
-docs/gallery_new.png      the flora 0.7 presets, the same way
+docs/gallery_new.png      the flora 0.7 trees and shrubs, the same way
+docs/gallery_grass_hedge.png  the flora 0.7 grasses, bamboo and hedges
 docs/seasons.png          maple, cherry, apple and lilac in the four seasons
 docs/park.png             an aerial view of 400 low-poly plants (mixed species, seeds, sizes)
 docs/park_full.png        the same park, plant for plant, at full detail
@@ -101,9 +102,12 @@ def main() -> None:
         park(runner, "full", 400, "park_full")
         park(runner, "full", 36, "park_full_close")
     if args.only in (None, "species"):      # the flora 0.7 presets
-        names = [n for n in PRESETS if n not in BENCH_SPECIES]
-        rows = [_row(runner, [preset(n, detail=d) for n in names]) for d in ("full", "lowpoly")]
-        _sheet(rows, ("Full detail", "Low-poly"), names, DOCS / "gallery_new.png")
+        new = [n for n in PRESETS if n not in BENCH_SPECIES]
+        groups = {"gallery_new.png": [n for n in new if PRESETS[n]["archetype"] not in ("grass", "bamboo", "hedge")],
+                  "gallery_grass_hedge.png": [n for n in new if PRESETS[n]["archetype"] in ("grass", "bamboo", "hedge")]}
+        for fname, names in groups.items():
+            rows = [_row(runner, [preset(n, detail=d) for n in names]) for d in ("full", "lowpoly")]
+            _sheet(rows, ("Full detail", "Low-poly"), names, DOCS / fname)
     if args.only in (None, "seasons"):
         seasons = ("spring", "summer", "autumn", "winter")
         names = ("maple", "cherry", "apple", "lilac")

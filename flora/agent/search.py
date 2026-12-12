@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import copy
 
-from ..spec import TEMPLATES, foliage_of, merge, structure_of, template_foliage, validate_spec
+from ..spec import LEAF_TYPE_OF, foliage_of, merge, structure_of, template_foliage, validate_spec
 
 CROWN_SHAPES = ("spherical", "hemispherical", "conical", "columnar", "tapered_columnar", "flame", "inverse_conical")
 
@@ -19,20 +19,25 @@ def _valid(spec: dict) -> dict | None:
     return parsed.model_dump(mode="json") if parsed is not None else None
 
 
+SWITCHABLE = ("broadleaf", "conifer", "palm", "shrub")
+
+
 def structure_candidates(spec: dict, lock_archetype: bool = False) -> list[tuple[str, dict]]:
     """Other crown shapes, other archetypes (with that archetype's typical foliage, unless locked), and width +-12%."""
     out = []
     for shape in CROWN_SHAPES:
-        if shape != spec["crown_shape"] and spec["archetype"] != "palm":
+        if shape != spec["crown_shape"] and spec["archetype"] not in ("palm", "grass", "hedge"):
             c = _valid({**spec, "crown_shape": shape})
             if c:
                 out.append((f"crown_shape {spec['crown_shape']} -> {shape}", c))
-    for arch in ([] if lock_archetype else TEMPLATES):
+    # the archetype search switches among the four original kinds only (as in the benchmark studies); grass,
+    # bamboo and hedges are chosen by the planner, and need their own foliage or a hedge block
+    for arch in ([] if lock_archetype else SWITCHABLE):
         if arch == spec["archetype"]:
             continue
         tf = template_foliage(arch)
         st = structure_of(spec)
-        st.update({"archetype": arch, "leaf_type": {"conifer": "needle", "palm": "frond"}.get(arch, "broad")})
+        st.update({"archetype": arch, "leaf_type": LEAF_TYPE_OF.get(arch, "broad"), "hedge": None})
         if arch in ("conifer", "palm"):
             st["stems"] = 1
         if arch == "shrub":

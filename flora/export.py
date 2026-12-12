@@ -19,7 +19,7 @@ from .benchmark import sample_target
 from .geometry import build_plant
 from .materials import pbr_for
 from .preview import colors_of
-from .spec import PRESETS, Detail, PlantSpec, preset
+from .spec import AUTUMN, PRESETS, SEASONS, Detail, PlantSpec, preset
 
 
 def raw_mesh(spec: PlantSpec | dict, textured: bool | None = None) -> dict:
@@ -52,10 +52,15 @@ def raw_mesh(spec: PlantSpec | dict, textured: bool | None = None) -> dict:
     return out
 
 
-def catalog(species: dict[str, int], seed: int = 0, detail: str = "lowpoly", vary: bool = True) -> dict[str, PlantSpec]:
+def catalog(species: dict[str, int], seed: int = 0, detail: str = "lowpoly", vary: bool = True,
+            season: str | None = None) -> dict[str, PlantSpec]:
     """`species` maps a preset name to how many varieties to make. With vary=True each variety is a random
     individual of the species (size, proportions, colour, seed), as in the benchmark; otherwise the
-    preset with different seeds."""
+    preset with different seeds. season (flora 0.7): every variety in that season, with its species'
+    autumn colour; None draws them as before. The varieties themselves (sizes, seeds) are the same in
+    every season."""
+    if season is not None and season not in SEASONS:
+        raise ValueError(f"unknown season {season!r}; choose from {list(SEASONS)} or None")
     rng = random.Random(seed)
     out = {}
     for name, n in species.items():
@@ -63,5 +68,11 @@ def catalog(species: dict[str, int], seed: int = 0, detail: str = "lowpoly", var
             raise ValueError(f"unknown species {name!r}; choose from {list(PRESETS)}")
         for k in range(n):
             spec = sample_target(rng, name) if vary else preset(name, seed=rng.randint(1, 2**30))
-            out[f"{name}_{k}"] = spec.model_copy(update={"detail": Detail(detail)})
+            spec = spec.model_copy(update={"detail": Detail(detail)})
+            if season is not None:
+                leaves = spec.leaves
+                if leaves.autumn_color is None and name in AUTUMN:
+                    leaves = leaves.model_copy(update={"autumn_color": AUTUMN[name]})
+                spec = spec.model_copy(update={"season": season, "leaves": leaves})
+            out[f"{name}_{k}"] = spec
     return out

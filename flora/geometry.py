@@ -210,6 +210,41 @@ class Geometry:
                 self.uvs.append(planar_uv([self.verts[i] for i in face]))
         self._end("blob", start)
 
+    def box(self, center, half, mat):
+        """Axis-aligned box (6 quads, outward) for low-poly hedges."""
+        start = self._begin()
+        base = len(self.verts)
+        cx, cy, cz = center
+        hx, hy, hz = half
+        for k in range(8):
+            self.verts.append((cx + (hx if k & 1 else -hx), cy + (hy if k & 2 else -hy), cz + (hz if k & 4 else -hz)))
+        m = self.mat(mat)
+        for f in ((0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5)):
+            face = tuple(base + i for i in f)
+            self.faces.append(face)
+            self.face_materials.append(m)
+            if self.uvs is not None:
+                self.uvs.append(planar_uv([self.verts[i] for i in face]))
+        self._end("blob", start)
+
+    def prism(self, profile, x0, x1, mat):
+        """A prism along x from x0 to x1 over a convex (y, z) profile given counter-clockwise seen from +x:
+        side quads and two end caps, all outward."""
+        start = self._begin()
+        base = len(self.verts)
+        n = len(profile)
+        self.verts += [(x0, y, z) for y, z in profile] + [(x1, y, z) for y, z in profile]
+        m = self.mat(mat)
+        faces = [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)]
+        faces += [tuple(reversed(range(n))), tuple(range(n, 2 * n))]
+        for f in faces:
+            face = tuple(base + i for i in f)
+            self.faces.append(face)
+            self.face_materials.append(m)
+            if self.uvs is not None:
+                self.uvs.append(planar_uv([self.verts[i] for i in face]))
+        self._end("blob", start)
+
     def octa(self, center, r, mat):
         """Octahedron (8 faces) for fruit."""
         start = self._begin()
@@ -333,10 +368,26 @@ def grow_skeleton(spec, rng, reach_scale=1.0, z_max=None):
     stems_out = []
     trunks = []
     n_stems = spec["stems"]
+    hedge_len = spec["hedge"]["length"] if arche == "hedge" else 0.0
+    if arche == "hedge":     # shrubs planted every 45 cm along the hedge
+        n_stems = max(2, round(hedge_len / 0.45))
     lean = math.radians(spec["trunk_lean"])
     lean_az = rng.uniform(0, 2 * math.pi)
+    stem_scale = [1.0] * n_stems
     for s in range(n_stems):
-        if n_stems > 1:  # shrubs and multi-stem trees fan out from the base, within half the crown radius
+        if arche == "bamboo":   # culms rise nearly straight from a clump, of varied heights
+            az = rng.uniform(0, 2 * math.pi)
+            rr = math.sqrt(rng.random()) * 0.3 * spec["crown_width_ratio"] * H / 2
+            start = (math.cos(az) * rr, math.sin(az) * rr, 0.0)
+            tilt = rng.uniform(0.0, 1.0) * math.radians(7)
+            stem_scale[s] = rng.uniform(0.75, 1.0)
+        elif arche == "hedge":  # a row along x, leaning a little to either side
+            D = spec["crown_width_ratio"] * H
+            start = (-hedge_len / 2 + (s + 0.5) * hedge_len / n_stems + rng.uniform(-0.1, 0.1),
+                     rng.uniform(-0.15, 0.15) * D, 0.0)
+            az = math.pi / 2 if rng.random() < 0.5 else -math.pi / 2
+            tilt = rng.uniform(0.0, 0.25)
+        elif n_stems > 1:  # shrubs and multi-stem trees fan out from the base, within half the crown radius
             az = 2 * math.pi * s / n_stems + rng.uniform(-0.3, 0.3)
             stem_len = H * (0.85 if arche == "shrub" else 0.97)
             max_tilt = math.asin(min(max(0.5 * spec["crown_width_ratio"] * H / 2 / stem_len, 0.05), 0.6))
@@ -345,7 +396,8 @@ def grow_skeleton(spec, rng, reach_scale=1.0, z_max=None):
         else:
             az, tilt, start = lean_az, lean, (0.0, 0.0, 0.0)
         d0 = (math.sin(tilt) * math.cos(az), math.sin(tilt) * math.sin(az), math.cos(tilt))
-        L = H * (0.97 if arche in ("broadleaf", "conifer") else 0.85 if arche == "shrub" else spec["trunk_ratio"])
+        L = H * (0.97 if arche in ("broadleaf", "conifer", "bamboo") else 0.85 if arche in ("shrub", "hedge")
+                 else spec["trunk_ratio"]) * stem_scale[s]
         L /= max(d0[2], 0.5)
         segs = max(6, min(16, int(L / 1.0)))
         r_top = r_base * (1 - spec["trunk_taper"]) + 0.01 * r_base
@@ -501,6 +553,8 @@ def calibrated_skeleton(spec):
     z_max = max(H - 0.6 * margin, 0.5 * H)
     if spec["archetype"] == "palm":  # palm width comes from the fronds, not branches
         return grow_skeleton(spec, random.Random(spec["seed"]), 1.0, z_max)
+    if spec["archetype"] == "hedge":  # hedges are clipped to their box instead
+        return grow_skeleton(spec, random.Random(spec["seed"]), 1.0, H)
     target = spec["crown_width_ratio"] * H
     scale = 1.0
     for _ in range(3):
@@ -515,25 +569,190 @@ def calibrated_skeleton(spec):
 LOWPOLY_FRUIT_MAX = 40     # fruit per low-poly plant: 320 faces at most
 
 
+# ------------------------------------------------------------------ grasses and hedges
+def _grass(g, spec, low):
+    """A tuft of arching blades from one point, scaled to the spec's height and width; flowers become
+    plumes on stalks (pampas). Blade width is leaves.size; gravitropism < 0 makes the blades arch over."""
+    rng = random.Random(spec["seed"])
+    H, W = spec["height"], spec["crown_width_ratio"] * spec["height"]
+    lv, fl = spec["leaves"], spec.get("flowers")
+    n = max(5, round((6 + 18 * lv["density"]) if low else (20 + 100 * lv["density"])))
+    segs = 2 if low else 5
+    droop = 0.5 + 1.4 * max(0.0, -spec["gravitropism"])
+    blades = []
+    for _ in range(n):
+        az = rng.uniform(0, 2 * math.pi)
+        r0 = math.sqrt(rng.random()) * 0.06
+        p = (r0 * math.cos(az), r0 * math.sin(az), 0.0)
+        th0, lb = rng.uniform(0.05, 0.6), rng.uniform(0.6, 1.0)
+        pts = [p]
+        for i in range(segs):
+            th = th0 + droop * lb * ((i + 0.5) / segs) ** 1.5
+            p = add(p, mul((math.sin(th) * math.cos(az), math.sin(th) * math.sin(az), math.cos(th)), lb / segs))
+            pts.append(p)
+        blades.append((pts, az, _foliage_material(rng, spec)))
+    # scale to the spec: blades fill the height (three quarters of it below plumes) and the width
+    top = (0.75 if fl else 1.0) * H
+    zmax = max(q[2] for pts, _, _ in blades for q in pts)
+    reach = max(max(abs(q[0]), abs(q[1])) for pts, _, _ in blades for q in pts)
+    sz, sxy = top / max(zmax, 1e-6), W / 2 / max(reach, 1e-6)
+    w0 = lv["size"] * (3.0 if low else 1.0)
+    for pts, az, mat in blades:
+        pts = [(q[0] * sxy, q[1] * sxy, max(q[2] * sz, 0.0 if k == 0 else 0.02)) for k, q in enumerate(pts)]
+        side = (-math.sin(az), math.cos(az), 0.0)
+        for i in range(segs):
+            t0, t1 = i / segs, (i + 1) / segs
+            a, b = pts[i], pts[i + 1]
+            wa, wb = w0 * (1 - t0) / 2, w0 * (1 - t1) / 2
+            if i == segs - 1:
+                g.card([sub(a, mul(side, wa)), add(a, mul(side, wa)), b], mat, ((0, t0), (1, t0), (0.5, 1.0)))
+            else:
+                g.card([sub(a, mul(side, wa)), add(a, mul(side, wa)), add(b, mul(side, wb)), sub(b, mul(side, wb))], mat,
+                       ((0, t0), (1, t0), (1, t1), (0, t1)))
+    stats = {"stems": 0, "leaves": n, "clumps": 0, "fronds": 0}
+    if fl:
+        stats["flowers"] = 0
+        rz = fl["size"] * 2.2
+        frng = random.Random(spec["seed"] * 7919 + 2)
+        for _ in range(max(1, round(fl["density"] * n * (0.6 if low else 0.25)))):
+            az, tilt = frng.uniform(0, 2 * math.pi), frng.uniform(0.0, 0.25)
+            ztop = H * frng.uniform(0.9, 1.0) - 2 * rz
+            d = (math.sin(tilt) * math.cos(az), math.sin(tilt) * math.sin(az), math.cos(tilt))
+            tip = mul(d, ztop / d[2])
+            g.tube([(0.0, 0.0, 0.0), mul(tip, 0.5), tip], [0.008, 0.006, 0.004], 3, "bark", cap_tip=False)
+            g.blob(add(tip, mul(d, rz)), (fl["size"] * 0.5, fl["size"] * 0.5, rz), "flower", up=d)
+            stats["flowers"] += 1
+    return g, stats
+
+
+def _hedge_clip(spec):
+    """clip(p, margin): p moved inside the hedge's clipped shape, `margin` in from its faces. Box: flat sides
+    and top. Rounded: a half-round top as wide as the hedge."""
+    H, D = spec["height"], spec["crown_width_ratio"] * spec["height"]
+    L = spec["hedge"]["length"]
+    rounded = spec["hedge"]["profile"] == "rounded"
+    R = min(D / 2, H / 2)
+    zc = H - R
+
+    def clip(p, margin):
+        m = min(margin, 0.45 * min(D, H))
+        x = min(max(p[0], -L / 2 + m), L / 2 - m)
+        y = min(max(p[1], -D / 2 + m), D / 2 - m)
+        z = min(max(p[2], 0.02), H - m)
+        if rounded and z > zc:
+            dy, dz = y / max(R - m, 1e-6) * R, z - zc
+            r = math.hypot(dy, dz)
+            if r > R - m:
+                k = (R - m) / r
+                y, z = y * k, zc + dz * k
+        return (x, y, z)
+    return clip
+
+
+def _hedge_profile(spec, jy=1.0, jz=1.0, inset=0.0):
+    """The hedge's cross-section (y, z), counter-clockwise from +x: a rectangle, or with a half-round top."""
+    H, D = spec["height"] * jz - inset, spec["crown_width_ratio"] * spec["height"] * jy / 2 - inset
+    if spec["hedge"]["profile"] != "rounded":
+        return [(-D, 0.0), (D, 0.0), (D, H), (-D, H)]
+    R = min(D, H / 2)
+    zc = H - R
+    arc = [(R * math.cos(math.pi * k / 6) * D / R, zc + R * math.sin(math.pi * k / 6)) for k in range(7)]
+    return [(-D, 0.0), (D, 0.0)] + arc[:-1] + [(-D, zc)][:0] + [arc[-1]]
+
+
+def _hedge_shell(g, spec, size, stats):
+    """The clipped face of a full-detail hedge: leaf cards spread over its sides, top and ends, lying
+    roughly along the surface, so it reads as a solid clipped hedge rather than a row of shrubs."""
+    rng = random.Random(spec["seed"] * 7919 + 4)
+    lv = spec["leaves"]
+    L = spec["hedge"]["length"]
+    prof = _hedge_profile(spec, inset=0.6 * size)
+    edges = [(prof[i], prof[(i + 1) % len(prof)]) for i in range(1, len(prof))]   # all but the bottom
+    lens = [math.dist(a, b) for a, b in edges]
+    per = sum(lens)
+    n_sides = int(lv["density"] * per * L / (size * size * 0.3))
+    ymin, ymax = prof[0][0], prof[1][0]
+    zmax = max(z for _, z in prof)
+    n_ends = int(lv["density"] * 2 * (ymax - ymin) * zmax / (size * size * 0.3))
+    for k in range(n_sides + n_ends):
+        if k < n_sides:      # sides and top
+            u = rng.uniform(0, per)
+            for (a, b), le in zip(edges, lens):
+                if u <= le:
+                    break
+                u -= le
+            f = u / max(le, 1e-9)
+            y, z = a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f
+            nrm = norm((0.0, b[1] - a[1], -(b[0] - a[0])))    # outward normal of a counter-clockwise edge
+            p = (rng.uniform(-L / 2, L / 2), y, max(z, size))
+        else:                # the two ends
+            sx = 1.0 if rng.random() < 0.5 else -1.0
+            y, z = rng.uniform(ymin, ymax), rng.uniform(size, zmax)
+            if not _inside(prof, y, z):
+                continue
+            nrm, p = (sx, 0.0, 0.0), (sx * (L / 2 - 0.6 * size), y, z)
+        tangent = rotate(perp(nrm), nrm, rng.uniform(0, 2 * math.pi))
+        _leaf(g, p, norm(add(tangent, mul(nrm, 0.35))), size * rng.uniform(0.8, 1.2), rng,
+              _foliage_material(rng, spec), lv.get("shape"))
+        stats["leaves"] += 1
+
+
+def _inside(poly, y, z):
+    inside = False
+    for i in range(len(poly)):
+        (y1, z1), (y2, z2) = poly[i], poly[(i + 1) % len(poly)]
+        if (z1 > z) != (z2 > z) and y < y1 + (z - z1) * (y2 - y1) / (z2 - z1):
+            inside = not inside
+    return inside
+
+
+def _hedge_lowpoly(g, spec, stats):
+    """A low-poly hedge: a few slightly uneven prisms of its cross-section along its length."""
+    rng = random.Random(spec["seed"] * 7919 + 1)
+    D = spec["crown_width_ratio"] * spec["height"]
+    L = spec["hedge"]["length"]
+    k = max(1, math.ceil(L / max(1.0, 1.5 * D)))
+    for i in range(k):
+        x0, x1 = -L / 2 + i * L / k, -L / 2 + (i + 1) * L / k
+        prof = _hedge_profile(spec, rng.uniform(0.95, 1.0), rng.uniform(0.96, 1.0))
+        g.prism(prof, x0, x1, _foliage_material(rng, spec))
+        stats["clumps"] += 1
+    return g, stats
+
+
 def build_plant(spec, uvs=False):
     """Grow and mesh a plant. Returns (geometry, stats). uvs=True also writes texture coordinates
     (g.uvs); the vertices and faces are the same either way."""
     spec = seasonal(spec)
     g = Geometry(uvs)
-    stems = calibrated_skeleton(spec)
     low = spec.get("detail", "full") == "lowpoly"
+    arche = spec["archetype"]
+    if arche == "grass":
+        return _grass(g, spec, low)
+    stems = calibrated_skeleton(spec)
     lv = spec["leaves"]
     H = spec["height"]
     stats = {"stems": len(stems), "leaves": 0, "clumps": 0, "fronds": 0}
+    clip = _hedge_clip(spec) if arche == "hedge" else None
+    if clip is not None:
+        for st in stems:
+            st.points = [clip(p, st.radii[0]) for p in st.points]
+        if low and not spec.get("_bare"):
+            return _hedge_lowpoly(g, spec, stats)
 
     # branches: low-poly drops thin twigs and uses fewer sides
     for st in stems:
-        if low and st.level >= 2:
+        if low and (st.level >= 2 or (arche == "bamboo" and st.level >= 1)):
             continue
         sides = (6 if st.level == 0 else 5 if st.level == 1 else 4) if not low else (5 if st.level == 0 else 3)
         if st.radii[0] < 0.006 and not low:
             sides = 3
-        g.tube(st.points, st.radii, sides, "bark", cap_base=(st.level == 0), cap_tip=True)
+        pts, radii = st.points, st.radii
+        if low and arche == "bamboo":     # culms: three sides, four rings
+            n = len(pts) - 1
+            keep = sorted({0, n // 3, 2 * n // 3, n})
+            pts, radii, sides = [pts[i] for i in keep], [radii[i] for i in keep], 3
+        g.tube(pts, radii, sides, "bark", cap_base=(st.level == 0), cap_tip=True)
 
     foliage_rng = random.Random(spec["seed"] * 7919 + 1)
     if spec.get("_bare"):          # winter: a deciduous plant shows only its branches
@@ -564,6 +783,8 @@ def build_plant(spec, uvs=False):
         crown_len = max(H * (1 - spec["trunk_ratio"]), 0.3)
         main = [s for s in stems if s.level == 1] or terminals
         ts = [0.6, 1.0] if len(main) < 20 else [0.85]
+        if arche == "bamboo":       # leaves on the upper culms, not on every twig
+            main, ts = [s for s in stems if s.level == 0], [0.7, 0.92]
         n_clumps = max(len(main) * len(ts), 1)
         size = max((0.5 * crown_r * crown_r * crown_len / n_clumps) ** (1 / 3), lv["size"] * 2)
         weeping = spec["gravitropism"] < -0.5
@@ -624,6 +845,8 @@ def build_plant(spec, uvs=False):
             t = 0.25 + 0.75 * (k + foliage_rng.random()) / max(n, 1)
             p, d, _ = st.at(t)
             p = (p[0], p[1], max(p[2], card * 0.7))   # cards near the ground stay above it
+            if clip is not None:
+                p = clip(p, card * 0.9)
             mat = _foliage_material(foliage_rng, spec)
             if lv["type"] == "needle":
                 _needles(g, p, d, card * foliage_rng.uniform(0.8, 1.1), foliage_rng, mat)
@@ -648,4 +871,6 @@ def build_plant(spec, uvs=False):
                 c = add(p, (fruit_rng.uniform(-1, 1) * card * 0.3, fruit_rng.uniform(-1, 1) * card * 0.3, -r * 1.6))
                 g.octa((c[0], c[1], max(c[2], r)), r, "fruit")
                 stats["fruit"] += 1
+    if clip is not None and lv["density"] > 0:
+        _hedge_shell(g, spec, max(card, 0.1), stats)
     return g, stats

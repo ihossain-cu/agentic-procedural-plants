@@ -9,6 +9,7 @@ that are out. It never changes the branches, so the same plant keeps the same sk
     summer  as null
     autumn  deciduous leaves turn leaves.autumn_color (or a generic orange-yellow); fruit shows
     winter  deciduous plants are bare; evergreens (conifers, palms, leaves.evergreen) are unchanged
+    grasses keep their blades all year: straw-coloured in autumn and winter
 
 Standard library only, so Blender's Python can import it.
 """
@@ -17,6 +18,8 @@ FRESH_GREEN = "#9cc45a"
 AUTUMN_DEFAULT = "#c8892e"
 AUTUMN_LIGHT = "#d8b040"
 FRUIT_SEASONS = ("summer", "autumn")
+STRAW = "#c2b07c"
+GRASS_AUTUMN = "#b89a50"
 
 
 def _rgb(h):
@@ -47,7 +50,16 @@ def seasonal(payload):
     lv = dict(payload["leaves"])
     out["leaves"] = lv
     out["_seasoned"] = True
-    if not evergreen(payload):
+    if payload["archetype"] == "grass":
+        # grasses keep their blades and turn straw-coloured in autumn and winter
+        if season in ("autumn", "winter"):
+            a = lv.get("autumn_color") or (GRASS_AUTUMN if season == "autumn" else STRAW)
+            k = 0.6 if season == "autumn" else 0.8
+            lv["color"], lv["color_alt"] = mix(lv["color"], a, k), mix(lv["color_alt"], a, k)
+        elif season == "spring":
+            lv["color"] = mix(lv["color"], FRESH_GREEN, 0.3)
+            lv["color_alt"] = mix(lv["color_alt"], FRESH_GREEN, 0.3)
+    elif not evergreen(payload):
         if season == "spring":
             lv["color"] = mix(lv["color"], FRESH_GREEN, 0.35)
             lv["color_alt"] = mix(lv["color_alt"], FRESH_GREEN, 0.35)
