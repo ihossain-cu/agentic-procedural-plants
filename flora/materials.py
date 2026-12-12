@@ -6,6 +6,8 @@ format as pba.materials):
 
     bark      {"pattern": "bark", "style": furrowed | plated | peeling | ringed | smooth, "scale_m", ...}
     leaf      {"pattern": "leaf", ...}   colour noise across a leaf card or crown clump
+    flower    {"pattern": "leaf", ...}   the same noise, paler accent (flora 0.7)
+    fruit     {"pattern": "none", ...}   plain, slightly glossy (flora 0.7)
 
 The bark style comes from PlantSpec.bark, or from the plant's kind when that is null (see bark_style).
 Standard library only, so Blender's Python can import it.
@@ -49,13 +51,19 @@ def bark_style(payload):
 
 
 def pbr_for(role, color, payload):
-    """The descriptor of one material role (bark, leaf, leaf_alt) of a plant payload."""
+    """The descriptor of one material role (bark, leaf, leaf_alt, flower, fruit) of a plant payload."""
     if role == "bark":
         style = bark_style(payload)
         scale, rough, shade = BARK[style]
         return {"pattern": "bark", "style": style, "scale_m": scale, "roughness": rough, "metallic": 0.0,
                 "accent": _shade(color, shade), "weathering": 0.0}
     low = payload.get("detail", "full") == "lowpoly"
+    if role == "fruit":       # smooth and a little glossy
+        return {"pattern": "none", "scale_m": 0.1, "roughness": 0.35, "metallic": 0.0,
+                "accent": _shade(color, 0.75), "weathering": 0.0}
+    if role == "flower":      # petals: soft colour noise like leaves, matte
+        return {"pattern": "leaf", "scale_m": 0.6 if low else 0.25, "roughness": 0.7, "metallic": 0.0,
+                "accent": _shade(color, 0.85), "weathering": 0.0}
     # cards have 0-1 UVs (a quarter of a card per noise cell); crown clumps have metric UVs
     return {"pattern": "leaf", "scale_m": 0.6 if low else 0.25, "roughness": 0.55, "metallic": 0.0,
             "accent": _shade(color, 0.7), "weathering": 0.0}

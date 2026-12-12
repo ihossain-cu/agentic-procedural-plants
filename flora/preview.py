@@ -12,7 +12,8 @@ import sys
 
 from PIL import Image, ImageDraw
 
-from .geometry import MATERIALS, _newell, build_plant
+from .geometry import _newell, build_plant
+from .season import role_colors
 
 COLORS_DEFAULT = {"bark": "#5b4636", "leaf": "#4f7f2f", "leaf_alt": "#6b9a3c"}
 
@@ -48,14 +49,15 @@ def render(g, colors: dict[str, str], size: int = 512, view: str = "front", bg=(
         n = _newell(pts)
         ln = math.sqrt(sum(c * c for c in n)) or 1.0
         k = 0.55 + 0.45 * abs(sum(n[q] * light[q] for q in range(3)) / ln)
-        base = _hex(colors[MATERIALS[g.face_materials[i]]])
+        base = _hex(colors[g.roles[g.face_materials[i]]])
         col = tuple(min(255, int(c * k)) for c in base) + (255,)
         d.polygon([(ox + pts2[j][0] * sc, oz - pts2[j][1] * sc) for j in f], fill=col)
     return img
 
 
 def colors_of(spec: dict) -> dict[str, str]:
-    return {"bark": spec["bark_color"], "leaf": spec["leaves"]["color"], "leaf_alt": spec["leaves"]["color_alt"]}
+    """Flat colour per material role, in the plant's season (flower and fruit only when they show)."""
+    return role_colors(spec)
 
 
 def main() -> None:

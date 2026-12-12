@@ -64,6 +64,16 @@ class BranchLevel(BaseModel):
     segments: int = Field(4, ge=1, le=12)
 
 
+LEAF_SHAPES = ("diamond", "ovate", "lanceolate", "lobed", "palmate")
+SEASONS = ("spring", "summer", "autumn", "winter")
+
+
+def _hex_check(v):
+    if v is not None and not HEX_COLOR.match(v):
+        raise ValueError(f"colour must look like #RRGGBB, got {v!r}")
+    return v.lower() if v is not None else v
+
+
 class Leaves(BaseModel):
     type: LeafType = LeafType.broad
     density: float = Field(0.6, ge=0.0, le=1.0, description="0 = bare, 1 = dense foliage.")
@@ -71,13 +81,47 @@ class Leaves(BaseModel):
     color: str = "#4f7f2f"
     color_alt: str = Field("#6b9a3c", description="Second foliage colour, mixed in for variation.")
     alt_fraction: float = Field(0.3, ge=0.0, le=1.0)
+    shape: Optional[Literal["diamond", "ovate", "lanceolate", "lobed", "palmate"]] = Field(
+        None, description="Outline of a broad-leaf card: diamond (null), ovate (rounded, apple, lilac), lanceolate "
+                          "(long and narrow, willow, olive), lobed (oak), palmate (maple). Broad leaves only.")
+    evergreen: Optional[bool] = Field(
+        None, description="Keeps its leaves in winter; null = typical of the kind (conifers and palms yes, "
+                          "broadleaf trees and shrubs no).")
+    autumn_color: Optional[str] = Field(
+        None, description="Leaf colour in autumn (#RRGGBB); null = a generic orange-yellow.")
 
-    @field_validator("color", "color_alt")
+    @field_validator("color", "color_alt", "autumn_color")
     @classmethod
-    def _hex(cls, v: str) -> str:
-        if not HEX_COLOR.match(v):
-            raise ValueError(f"colour must look like #RRGGBB, got {v!r}")
-        return v.lower()
+    def _hex(cls, v):
+        return _hex_check(v)
+
+
+class Flowers(BaseModel):
+    """Blossom on the outer twigs: small star-shaped cards (full detail) or flower-coloured patches on the
+    crown clumps (lowpoly)."""
+    density: float = Field(0.5, ge=0.0, le=1.0, description="0 = none, 1 = the crown is covered in flowers.")
+    size: float = Field(0.05, ge=0.01, le=0.5, description="Flower (or flower-head) diameter (m).")
+    color: str = "#f4e4ec"
+    bloom: Literal["spring", "summer", "autumn"] = Field(
+        "spring", description="When it flowers; flowers show only in that season (and in summer when season is null "
+                              "and bloom is summer).")
+
+    @field_validator("color")
+    @classmethod
+    def _hex(cls, v):
+        return _hex_check(v)
+
+
+class Fruit(BaseModel):
+    """Fruit hanging under the outer twigs, shown in summer and autumn (and when season is null)."""
+    density: float = Field(0.4, ge=0.0, le=1.0, description="0 = none, 1 = heavily laden.")
+    size: float = Field(0.07, ge=0.01, le=0.3, description="Fruit diameter (m).")
+    color: str = "#b8322a"
+
+    @field_validator("color")
+    @classmethod
+    def _hex(cls, v):
+        return _hex_check(v)
 
 
 class PlantSpecFields(BaseModel):
@@ -100,6 +144,12 @@ class PlantSpecFields(BaseModel):
     bark: Optional[Literal["smooth", "furrowed", "plated", "peeling", "ringed"]] = Field(
         None, description="Bark texture for textured renders; null = typical of the plant's kind (palms ringed, "
                           "conifers plated, pale bark peeling, shrubs smooth, other trees furrowed).")
+    season: Optional[Literal["spring", "summer", "autumn", "winter"]] = Field(
+        None, description="Season shown; null = summer foliage, as before seasons existed. Autumn colours the leaves "
+                          "of deciduous plants, winter leaves them bare, spring makes them lighter and sparser. "
+                          "Flowers and fruit show only in their season.")
+    flowers: Optional[Flowers] = Field(None, description="Blossom; null = none.")
+    fruit: Optional[Fruit] = Field(None, description="Fruit; null = none.")
     seed: int = Field(0, ge=0, le=2**31 - 1)
 
     @field_validator("bark_color")
@@ -131,6 +181,11 @@ class PlantSpec(PlantSpecFields):
             errs.append("shrubs branch low: trunk_ratio must be at most 0.3")
         if self.stems > 1 and self.archetype in (Archetype.conifer, Archetype.palm):
             errs.append("conifers and palms have a single stem")
+        if self.leaves.shape is not None and self.leaves.type != LeafType.broad:
+            errs.append(f"leaves.shape is for broad leaves only ({self.leaves.type.value} leaves have their own shape): "
+                        "set it to null")
+        if self.archetype in (Archetype.palm, Archetype.conifer) and (self.flowers is not None or self.fruit is not None):
+            errs.append(f"{self.archetype.value}s cannot carry flowers or fruit: set flowers and fruit to null")
         if self.trunk_radius > 0.1 * self.height:
             errs.append(f"trunk_radius {self.trunk_radius} m is too thick for a {self.height} m plant (max 10% of height)")
         if errs:
@@ -140,9 +195,18 @@ class PlantSpec(PlantSpecFields):
     def payload(self) -> dict:
         """Plain dict for the geometry code (which runs inside Blender without pydantic)."""
         out = self.model_dump(mode="json")
-        if out.get("bark") is None:      # absent unless set, so payloads (and their hashes) stay as they were
-            out.pop("bark", None)
+        # optional features are absent unless set, so payloads (and their hashes) stay as they were
+        for key in OPTIONAL_KEYS:
+            if out.get(key) is None:
+                out.pop(key, None)
+        for key in OPTIONAL_LEAF_KEYS:
+            if out["leaves"].get(key) is None:
+                out["leaves"].pop(key, None)
         return out
+
+
+OPTIONAL_KEYS = ("bark", "season", "flowers", "fruit")
+OPTIONAL_LEAF_KEYS = ("shape", "evergreen", "autumn_color")
 
 
 def validate_spec(data: dict) -> tuple[PlantSpec | None, list[str]]:
@@ -214,11 +278,87 @@ PRESETS: dict[str, dict] = {
         levels=[_lv(children=6, down_angle=45, curve=-10), _lv(children=4, down_angle=40, length_ratio=0.5, segments=2)],
         leaves=dict(type="broad", density=0.9, size=0.06, color="#3d6b30", color_alt="#4f7d38"),
     ),
+    # ---- flora 0.7: fruit and flowering trees, Mediterranean trees, more conifers, flowering shrubs
+    "apple": dict(
+        archetype="broadleaf", crown_shape="spherical", height=5.5, crown_width_ratio=1.05, trunk_ratio=0.28,
+        trunk_radius=0.16, trunk_wobble=16, gravitropism=-0.1,
+        levels=[_lv(children=8, down_angle=60, down_angle_var=15, curve=-15, segments=5),
+                _lv(children=7, down_angle=45, length_ratio=0.55, curve=-10), _lv(children=4, down_angle=40, length_ratio=0.4, segments=2)],
+        leaves=dict(type="broad", shape="ovate", density=0.7, size=0.08, color="#4d7a30", color_alt="#668f3c",
+                    autumn_color="#c99a35"),
+        flowers=dict(density=0.6, size=0.04, color="#f6e7ee", bloom="spring"),
+        fruit=dict(density=0.5, size=0.08, color="#b8322a"), bark_color="#5e4a3c",
+    ),
+    "cherry": dict(
+        archetype="broadleaf", crown_shape="hemispherical", height=7.5, crown_width_ratio=1.0, trunk_ratio=0.3,
+        trunk_radius=0.2, trunk_wobble=10,
+        levels=[_lv(children=9, down_angle=55, down_angle_var=12, curve=-10, segments=5),
+                _lv(children=6, down_angle=40, length_ratio=0.55), _lv(children=4, down_angle=35, length_ratio=0.4, segments=2)],
+        leaves=dict(type="broad", shape="ovate", density=0.7, size=0.09, color="#4a7a2e", color_alt="#5f8d36",
+                    autumn_color="#b8452a"),
+        flowers=dict(density=0.85, size=0.035, color="#f2c4d4", bloom="spring"),
+        fruit=dict(density=0.35, size=0.025, color="#7a1424"), bark_color="#5a3a34",
+    ),
+    "olive": dict(
+        archetype="broadleaf", crown_shape="hemispherical", height=6.0, crown_width_ratio=1.15, trunk_ratio=0.32,
+        trunk_radius=0.2, trunk_wobble=24, trunk_lean=6, stems=2,
+        levels=[_lv(children=8, down_angle=55, down_angle_var=18, curve=-15, segments=5),
+                _lv(children=6, down_angle=40, length_ratio=0.55, curve=-10), _lv(children=4, down_angle=35, length_ratio=0.4, segments=2)],
+        leaves=dict(type="broad", shape="lanceolate", density=0.8, size=0.07, color="#76845a", color_alt="#97a07a",
+                    evergreen=True),
+        fruit=dict(density=0.3, size=0.025, color="#3a3a2a"), bark_color="#6a6258",
+    ),
+    "cypress": dict(
+        archetype="conifer", crown_shape="flame", height=16, crown_width_ratio=0.16, trunk_ratio=0.03,
+        trunk_radius=0.25, trunk_wobble=2, gravitropism=0.5, phyllotaxis=137.5,
+        levels=[_lv(children=46, down_angle=24, down_angle_var=6, segments=3), _lv(children=5, down_angle=30, length_ratio=0.45, segments=2)],
+        leaves=dict(type="needle", density=0.9, size=0.35, color="#2b472b", color_alt="#355434"), bark_color="#6a4e3c",
+    ),
+    "spruce": dict(
+        archetype="conifer", crown_shape="conical", height=22, crown_width_ratio=0.4, trunk_ratio=0.08,
+        trunk_radius=0.32, trunk_wobble=1.5, gravitropism=-0.25, phyllotaxis=72,
+        levels=[_lv(children=52, down_angle=95, down_angle_var=8, curve=-15, segments=4),
+                _lv(children=7, down_angle=55, length_ratio=0.35, curve=-20, segments=2)],
+        leaves=dict(type="needle", density=1.0, size=0.5, color="#24402f", color_alt="#2e4c38"), bark_color="#5c4436",
+    ),
+    "lilac": dict(
+        archetype="shrub", crown_shape="spherical", height=3.2, crown_width_ratio=0.95, trunk_ratio=0.12,
+        trunk_radius=0.05, stems=6, trunk_wobble=10, gravitropism=0.15,
+        levels=[_lv(children=7, down_angle=35, curve=-8), _lv(children=4, down_angle=40, length_ratio=0.5, segments=2)],
+        leaves=dict(type="broad", shape="ovate", density=0.8, size=0.08, color="#3f6a2e", color_alt="#527c38"),
+        flowers=dict(density=0.6, size=0.14, color="#a882c8", bloom="spring"),
+    ),
+    "hydrangea": dict(
+        archetype="shrub", crown_shape="hemispherical", height=1.5, crown_width_ratio=1.3, trunk_ratio=0.05,
+        trunk_radius=0.03, stems=7, trunk_wobble=12,
+        levels=[_lv(children=6, down_angle=40, curve=-12), _lv(children=4, down_angle=40, length_ratio=0.5, segments=2)],
+        leaves=dict(type="broad", shape="ovate", density=0.85, size=0.045, color="#3d6a32", color_alt="#4e7a3a"),
+        flowers=dict(density=0.35, size=0.14, color="#8aa6dc", bloom="summer"),
+    ),
+    "groundcover": dict(
+        archetype="shrub", crown_shape="hemispherical", height=0.5, crown_width_ratio=1.8, trunk_ratio=0.05,
+        trunk_radius=0.012, stems=8, trunk_wobble=8,
+        levels=[_lv(children=4, down_angle=50, curve=-15, segments=3), _lv(children=3, down_angle=40, length_ratio=0.5, segments=2)],
+        leaves=dict(type="broad", shape="ovate", density=0.95, size=0.02, color="#3a6630", color_alt="#4c7a36",
+                    evergreen=True),
+    ),
 }
+
+# The species of the plant-reconstruction benchmark, seed study and gallery: the eight of flora <= 0.6.
+# Fixed, so that new presets do not change the benchmark targets or the published numbers.
+BENCH_SPECIES = ("maple", "oak", "birch", "poplar", "willow", "pine", "palm", "shrub")
+
+# Autumn colours of the original presets, used only when a season is asked for (preset(name, season=...)),
+# so the presets themselves (and their payloads) stay as they were.
+AUTUMN = {"maple": "#b8321e", "oak": "#8a5a2a", "birch": "#d6b23a", "poplar": "#d2b43c", "willow": "#c4b048",
+          "shrub": "#a8452c"}
 
 
 def preset(name: str, **overrides) -> PlantSpec:
     data = {**PRESETS[name], **overrides}
+    if overrides.get("season") and name in AUTUMN and isinstance(data["leaves"], dict) \
+            and not data["leaves"].get("autumn_color"):
+        data["leaves"] = {**data["leaves"], "autumn_color": AUTUMN[name]}
     return PlantSpec.model_validate(data)
 
 
@@ -249,6 +389,11 @@ class FoliageFields(BaseModel):
     leaf_color: str
     leaf_color_alt: str
     bark_color: str
+    leaf_shape: Optional[Literal["diamond", "ovate", "lanceolate", "lobed", "palmate"]] = Field(
+        None, description="Broad leaves only: outline of the leaf cards; null = diamond.")
+    flowers: Optional[Flowers] = Field(None, description="Visible blossom (not on conifers or palms); null = none. "
+                                       "When rebuilding an image, use bloom 'summer' so the flowers show.")
+    fruit: Optional[Fruit] = Field(None, description="Visible fruit (not on conifers or palms); null = none.")
 
 
 TEMPLATES = {"broadleaf": "maple", "conifer": "pine", "palm": "palm", "shrub": "shrub"}
@@ -263,7 +408,8 @@ def foliage_of(spec: dict) -> dict:
     lv = spec["leaves"]
     return {"levels": spec["levels"], "phyllotaxis": spec["phyllotaxis"], "gravitropism": spec["gravitropism"],
             "trunk_wobble": spec["trunk_wobble"], "leaf_density": lv["density"], "leaf_size": lv["size"],
-            "leaf_color": lv["color"], "leaf_color_alt": lv["color_alt"], "bark_color": spec["bark_color"]}
+            "leaf_color": lv["color"], "leaf_color_alt": lv["color_alt"], "bark_color": spec["bark_color"],
+            "leaf_shape": lv.get("shape"), "flowers": spec.get("flowers"), "fruit": spec.get("fruit")}
 
 
 def merge(structure: dict, foliage: dict, base: dict | None = None) -> dict:
@@ -276,6 +422,15 @@ def merge(structure: dict, foliage: dict, base: dict | None = None) -> dict:
     out["leaves"] = {**base.get("leaves", {}), "type": structure.get("leaf_type", base.get("leaves", {}).get("type")),
                      "density": foliage["leaf_density"], "size": foliage["leaf_size"],
                      "color": foliage["leaf_color"], "color_alt": foliage["leaf_color_alt"]}
+    for key in ("flowers", "fruit"):          # optional (flora 0.7); absent keys keep the base's value
+        if key in foliage:
+            out[key] = foliage[key]
+    if "leaf_shape" in foliage:
+        out["leaves"]["shape"] = foliage["leaf_shape"]
+    if out["leaves"].get("type") != "broad":
+        out["leaves"]["shape"] = None
+    if out.get("archetype") in ("conifer", "palm"):
+        out["flowers"] = out["fruit"] = None
     return out
 
 

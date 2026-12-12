@@ -11,14 +11,14 @@ from flora.benchmark import param_report, sample_targets
 from flora.evaluation import CONFIGS, load_targets, read_results, run_benchmark, settings_for, summarise, write_results
 from flora.mcp_server import create_server
 from flora.agent.nodes import make_nodes
-from flora.spec import PRESETS, FoliageFields, PlantSpecFields, StructureFields, preset, structure_of, template_foliage, validate_spec
+from flora.spec import BENCH_SPECIES, PRESETS, FoliageFields, PlantSpecFields, StructureFields, preset, structure_of, template_foliage, validate_spec
 
 from .conftest import ScriptedLLM
 
 
 def test_sampler_is_valid_balanced_and_deterministic():
     a = sample_targets(40, seed=3)
-    assert [sp for sp, _ in a[:len(PRESETS)]] == list(PRESETS)
+    assert [sp for sp, _ in a[:len(BENCH_SPECIES)]] == list(BENCH_SPECIES)   # new presets stay out of the benchmark
     assert all(validate_spec(s.model_dump(mode="json"))[0] is not None for _, s in a)
     assert [s.model_dump() for _, s in a] == [s.model_dump() for _, s in sample_targets(40, seed=3)]
     maples = [s for sp, s in a if sp == "maple"]

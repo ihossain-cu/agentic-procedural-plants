@@ -19,7 +19,15 @@ You control a procedural plant generator. A plant is grown from a parametric spe
   trunk), length_ratio (levels 2-3), curve (deg, negative bends down), segments.
 - gravitropism: + branches rise (poplar ~0.4), - branches droop (willow ~ -0.85).
 - Leaves: type broad / needle (conifers) / frond (palms only); density 0-1; size in metres (leaf length; needle
-  spray or frond length); two foliage colours (#RRGGBB).
+  spray or frond length); two foliage colours (#RRGGBB). leaf_shape (broad leaves only) is the outline of the leaf
+  cards: diamond (null), ovate (apple, cherry, lilac), lanceolate (willow, olive), lobed (oak), palmate (maple).
+- flowers {density, size, color, bloom} and fruit {density, size, color}: optional, null = none; never on conifers
+  or palms. Add them only when blossom or fruit is clearly visible, in their visible colour, with bloom "summer".
+- Kinds of plant include fruit trees (apple, cherry: broadleaf with fruit or blossom), olive (broadleaf, silvery
+  lanceolate leaves), cypress (conifer, very narrow flame or columnar crown), spruce (conifer, conical, drooping
+  branch tips), flowering shrubs (lilac, hydrangea) and ground cover (a shrub under 0.5 m, twice as wide as tall).
+- The spec also has a season (null, spring, summer, autumn, winter) for generating plants at other times of year.
+  When rebuilding an image, leave season null and give the colours you see (autumn leaves as orange leaf colours).
 Rules: palms have no branch levels and frond leaves; conifers have needle leaves and one stem; shrubs have
 trunk_ratio <= 0.3; trunk_radius <= 10% of the height.
 
@@ -36,7 +44,7 @@ given; use them. Branching and foliage are decided later by another agent."""
 
 FOLIAGE_PLANNER = CONVENTIONS + """
 You are the FOLIAGE agent. The structure is fixed. Decide branching and foliage: branch levels, gravitropism,
-trunk wobble, leaf density and size, and colours. Look at how dense the crown is, whether branches droop or
+trunk wobble, leaf density, size and shape, colours, and any visible flowers or fruit. Look at how dense the crown is, whether branches droop or
 rise, how fine or coarse the foliage looks. Measured colours are given as estimates; use them unless clearly wrong."""
 
 CRITIC = CONVENTIONS + """

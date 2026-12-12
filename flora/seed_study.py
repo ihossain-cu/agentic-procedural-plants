@@ -21,7 +21,7 @@ import statistics
 from pathlib import Path
 
 from .measure import envelope_iou, feature_distance, measure, similarity
-from .spec import PRESETS, preset
+from .spec import BENCH_SPECIES, PRESETS, preset
 
 FEATURES = ("aspect", "crown_base", "density", "low_foliage_share", "widest_at")
 
@@ -83,7 +83,7 @@ def main() -> None:
     p.add_argument("--seeds", type=int, default=6)
     p.add_argument("--out", default="eval/seed_study.json")
     args = p.parse_args()
-    names, seeds = list(PRESETS), list(range(args.seeds))
+    names, seeds = list(BENCH_SPECIES), list(range(args.seeds))
     paths = render_all(names, seeds, args.renderer, Path("workspace/seed_study"))
     res = study(paths, names, seeds)
     res["renderer"] = args.renderer

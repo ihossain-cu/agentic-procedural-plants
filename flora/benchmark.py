@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import random
 
-from .spec import PRESETS, PlantSpec, preset, validate_spec
+from .spec import BENCH_SPECIES, PlantSpec, preset, validate_spec
 
 
 def _jitter_color(hex_color: str, rng: random.Random, amount: int = 14) -> str:
@@ -45,7 +45,7 @@ def sample_target(rng: random.Random, species: str) -> PlantSpec:
 def sample_targets(n: int, seed: int = 0, species: list[str] | None = None) -> list[tuple[str, PlantSpec]]:
     """n targets, cycling through the species so they are balanced."""
     rng = random.Random(seed)
-    names = species or list(PRESETS)
+    names = species or list(BENCH_SPECIES)
     return [(names[k % len(names)], sample_target(rng, names[k % len(names)])) for k in range(n)]
 
 
