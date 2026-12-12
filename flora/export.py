@@ -16,7 +16,7 @@ from __future__ import annotations
 import random
 
 from .benchmark import sample_target
-from .geometry import MATERIALS, build_plant
+from .geometry import build_plant
 from .materials import pbr_for
 from .preview import colors_of
 from .spec import PRESETS, Detail, PlantSpec, preset
@@ -24,6 +24,8 @@ from .spec import PRESETS, Detail, PlantSpec, preset
 
 def raw_mesh(spec: PlantSpec | dict, textured: bool | None = None) -> dict:
     """verts [[x,y,z]], faces [[i,...]], face_materials [k], materials [{role, color}], bbox, radius.
+    Materials are bark, leaf and leaf_alt, then "flower" and "fruit" only for plants that show them (flora 0.7),
+    so older plants keep exactly three. Faces may have more than four corners (leaf outlines, flowers).
     textured: also write "uvs" (one [u, v] per face corner: bark in metres, leaf cards 0-1) and a
     "pbr" descriptor per material (flora.materials). By default only when the spec sets "bark"; the
     vertices and faces are the same either way."""
@@ -32,7 +34,7 @@ def raw_mesh(spec: PlantSpec | dict, textured: bool | None = None) -> dict:
     g, stats = build_plant(payload, uvs=textured)
     colors = colors_of(payload)
     xs, ys, zs = zip(*g.verts)
-    mats = [{"role": role, "color": colors[role]} for role in MATERIALS]
+    mats = [{"role": role, "color": colors[role]} for role in g.roles]   # bark, leaf, leaf_alt (+ flower, fruit)
     if textured:
         for m in mats:
             m["pbr"] = pbr_for(m["role"], m["color"], payload)

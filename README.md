@@ -2,7 +2,7 @@
 
 **Procedural trees and plants for Blender, and LLM agents that rebuild a plant from a photo-like image or a short description.**
 
-- A **parametric plant generator** (eight species presets, from maple to palm) that runs in plain Python and renders in Blender, from close-up detail to parks of thousands of low-poly plants.
+- A **parametric plant generator** (sixteen species presets, from maple to palm, apple, cypress and hydrangea, in any season) that runs in plain Python and renders in Blender, from close-up detail to parks of thousands of low-poly plants.
 - **Measurement tools** that describe a plant image by what stays stable across random seeds: outline, proportions, crown density, drooping, trunk and colour.
 - **LangGraph agents**, connected to the generator through an **MCP server**, that infer a plant's parameters from a target image: LLM planners decide what kind of plant it is, measurements and render-and-test search set the numbers, and a critic refines the result.
 - A **benchmark** with known ground truth, oracle-normalised scores, held-out seeds and ablations.
@@ -44,6 +44,24 @@ A plant is a parametric program (`flora/spec.py`), in the spirit of Weber and Pe
 - **Foliage:** broad-leaf clusters, needle sprays or palm fronds, with density, size and two colours.
 - **Seed:** a different individual of the same species.
 - **Detail:** `full` for close-ups and target images; `lowpoly` (at most 2,000 faces) for large scenes.
+- **Seasons, flowers and fruit (flora 0.7, optional):** see below.
+
+**Species presets.** maple, oak, birch, poplar, willow, pine, palm and shrub (the eight of the benchmark), and since flora 0.7 apple, cherry, olive, cypress, spruce, lilac, hydrangea and ground cover. The benchmark, the seed study and the measurement calibration use only the first eight (`BENCH_SPECIES`), so their targets and numbers are unchanged.
+
+**Seasons, leaf outlines, flowers and fruit (flora 0.7).** All of these are optional fields whose default (null) draws the plant exactly as before. A test checks that the meshes of the eight original presets, at both levels of detail, flat and textured, hash the same as in flora 0.6, and that the benchmark targets are unchanged.
+
+- `season`: null (summer, as before), spring, summer, autumn or winter. Deciduous plants turn lighter and sparser in spring, take `leaves.autumn_color` in autumn (the original presets have typical autumn colours, used only when a season is asked for), and are bare in winter. Conifers, palms and plants with `leaves.evergreen` don't change. **The branches stay the same all year:** a winter tree has the same skeleton as its summer self (tested).
+- `leaves.shape`: diamond (null), ovate, lanceolate, lobed or palmate. Each leaf card becomes that outline (8 to 18 corners, still one face per card), at the same position, so the plant's layout and face count don't change. The outlines are geometry, not textures, so they show in Workbench too.
+- `flowers` {density, size, colour, bloom season} and `fruit` {density, size, colour}: blossom as five-petalled star cards and fruit as small octahedra (8 faces) on the outer twigs. Low-poly plants show blossom by colouring a share of the crown-clump faces (no extra faces) and carry at most 40 fruit (320 faces). They draw from their own random streams, so adding or removing them leaves every leaf in place. They show only in their season: fruit in summer and autumn, flowers in their bloom season. Not on conifers or palms.
+- Raw meshes get two more material roles, `flower` and `fruit`, **only when the plant shows them**; every other plant keeps exactly bark, leaf and leaf_alt.
+
+![The flora 0.7 presets in full detail and low-poly, Blender Workbench](docs/gallery_new.png)
+
+![Maple, cherry, apple and lilac in spring, summer, autumn and winter, Blender Workbench](docs/seasons.png)
+
+*Cherry and apple blossom in spring before most of their leaves; lilac flowers in spring; the trees keep their branches in winter. Apples (8 cm) are only a few pixels at this scale.*
+
+Faces per plant for the new presets: 524 to 1,926 at low detail (budget 2,000), 2,633 to 9,552 at full detail. Building all eight new presets takes 0.18 s at low detail and 0.46 s at full detail, the same as the eight original ones (0.19 s and 0.43 s).
 
 **Width and height are calibrated per plant.** The generator grows the skeleton, measures it, rescales branch reach and regrows, so width and height land within about 5% of the spec. When an agent asks for a crown 8 m wide, it gets one.
 
@@ -205,6 +223,7 @@ meshes = {key: raw_mesh(spec) for key, spec in specs.items()}
 
 ```
 flora/spec.py            plant specification (Pydantic), validation, species presets
+flora/season.py          seasons, flowers and fruit: what a plant looks like at a time of year
 flora/geometry.py        growth model and mesh in plain Python
 flora/preview.py         software preview renderer
 flora/blender_runner.py  headless Blender runner: one plant, a batch, or a scene of placed plants
@@ -229,3 +248,5 @@ docs/                    figures and raw benchmark results
 - **The plant-type lock trusts the planner.** It named every plant type correctly on this benchmark, but the targets are varieties of eight species; on unusual plants a wrong first guess cannot be corrected unless the lock is turned off (`free_type`).
 - **With the plant type fixed, the search fits the outline partly through leaf density,** whose error rises from 0.09 to 0.16.
 - **One front view** cannot separate some shapes that differ only in depth.
+- **The measurements take foliage to be green.** Autumn leaves, blossom and fruit count as wood in `flora.measure`, so the foliage colour, crown base and trunk estimates are unreliable for those plants. The benchmark never shows them; rebuilding an autumn or flowering plant from an image is untested.
+- **Flowers are generic.** Every blossom is the same five-petalled star; lilac panicles and hydrangea heads differ only in size and colour.

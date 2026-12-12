@@ -24,9 +24,20 @@ Blender's Python has no pydantic or numpy.
 import math
 import random
 
-MATERIALS = ("bark", "leaf", "leaf_alt")
-_MAT = {name: k for k, name in enumerate(MATERIALS)}
+from .season import seasonal
+
+MATERIALS = ("bark", "leaf", "leaf_alt")   # every plant has these; "flower" and "fruit" follow when used
 Z = (0.0, 0.0, 1.0)
+
+# Broad-leaf outlines (leaves.shape): the left half from base to tip as (along, half-width), in units of
+# the card's length; the right half mirrors it. null / "diamond" is the original four-corner card.
+LEAF_OUTLINES = {
+    "ovate": ((0.1, 0.16), (0.3, 0.3), (0.55, 0.3), (0.8, 0.18)),
+    "lanceolate": ((0.12, 0.09), (0.4, 0.14), (0.7, 0.1), (0.9, 0.04)),
+    "lobed": ((0.08, 0.12), (0.2, 0.26), (0.3, 0.16), (0.44, 0.32), (0.55, 0.18), (0.68, 0.3), (0.8, 0.14),
+              (0.9, 0.16)),
+    "palmate": ((0.1, 0.12), (0.28, 0.46), (0.36, 0.2), (0.7, 0.38), (0.62, 0.12)),
+}
 
 
 # ------------------------------------------------------------------ vectors
@@ -109,6 +120,12 @@ class Geometry:
         self.face_materials = []
         self.uvs = [] if uvs else None   # with uvs=True: one [u, v] per face corner, parallel to faces
         self.parts = []  # (kind, first_vert, end_vert, first_face, end_face); kind: tube | blob | card
+        self.roles = list(MATERIALS)   # material roles by face_materials index; extra roles appended on first use
+
+    def mat(self, role):
+        if role not in self.roles:
+            self.roles.append(role)
+        return self.roles.index(role)
 
     def _begin(self):
         return len(self.verts), len(self.faces)
@@ -133,7 +150,7 @@ class Geometry:
                 a = 2 * math.pi * j / sides
                 self.verts.append(add(p, add(mul(normal, r * math.cos(a)), mul(binormal, r * math.sin(a)))))
             rings.append(base)
-        m = _MAT[mat]
+        m = self.mat(mat)
         uv = self.uvs
         if uv is not None:      # bark: u around the stem (metres of the base circumference), v along it
             circ = 2 * math.pi * radii[0]
@@ -180,7 +197,7 @@ class Geometry:
         for v in raw:
             u = norm(v)
             self.verts.append(add(center, (u[0] * radii[0], u[1] * radii[1], u[2] * radii[2])))
-        m = _MAT[mat]
+        m = self.mat(mat)
         for f in faces:
             pts = [self.verts[base + i] for i in f]
             nrm = _newell(pts)
@@ -193,6 +210,23 @@ class Geometry:
                 self.uvs.append(planar_uv([self.verts[i] for i in face]))
         self._end("blob", start)
 
+    def octa(self, center, r, mat):
+        """Octahedron (8 faces) for fruit."""
+        start = self._begin()
+        base = len(self.verts)
+        cx, cy, cz = center
+        self.verts += [(cx + r, cy, cz), (cx - r, cy, cz), (cx, cy + r, cz), (cx, cy - r, cz), (cx, cy, cz + r),
+                       (cx, cy, cz - r)]
+        m = self.mat(mat)
+        for a, b in ((0, 2), (2, 1), (1, 3), (3, 0)):
+            for f in ((a, b, 4), (b, a, 5)):
+                face = tuple(base + i for i in f)
+                self.faces.append(face)
+                self.face_materials.append(m)
+                if self.uvs is not None:
+                    self.uvs.append(planar_uv([self.verts[i] for i in face]))
+        self._end("blob", start)
+
     def card(self, pts, mat, uv=None):
         """A flat, one-sided polygon (leaf, needle spray, frond strip). Blender renders both sides.
         uv: the card's own 0-1 coordinates per corner (v from base to tip); planar in metres if None."""
@@ -200,7 +234,7 @@ class Geometry:
         base = len(self.verts)
         self.verts += [tuple(p) for p in pts]
         self.faces.append(tuple(range(base, base + len(pts))))
-        self.face_materials.append(_MAT[mat])
+        self.face_materials.append(self.mat(mat))
         if self.uvs is not None:
             self.uvs.append([list(c) for c in uv] if uv is not None else planar_uv([tuple(p) for p in pts]))
         self._end("card", start)
@@ -365,16 +399,45 @@ def grow_skeleton(spec, rng, reach_scale=1.0, z_max=None):
 
 
 # ------------------------------------------------------------------ foliage
-def _leaf(g, p, d, size, rng, mat):
-    """Diamond leaf card at p, roughly along direction d, randomly rolled."""
+def _leaf(g, p, d, size, rng, mat, shape=None):
+    """Leaf card at p, roughly along direction d, randomly rolled: a diamond, or a leaf outline
+    (LEAF_OUTLINES) with the same placement. Returns the card's outer end."""
     side = rotate(perp(d), d, rng.uniform(0, 2 * math.pi))
     along = norm(add(d, mul(side, 0.6)))
     w = cross(along, side)
     a = p
     tip = add(p, mul(along, size))
-    mid = add(p, mul(along, size * 0.45))
-    left, right = add(mid, mul(w, size * 0.3)), sub(mid, mul(w, size * 0.3))
-    g.card([a, left, tip, right], mat, ((0.5, 0.0), (0.0, 0.45), (0.5, 1.0), (1.0, 0.45)))
+    outline = LEAF_OUTLINES.get(shape)
+    if outline is None:
+        mid = add(p, mul(along, size * 0.45))
+        left, right = add(mid, mul(w, size * 0.3)), sub(mid, mul(w, size * 0.3))
+        g.card([a, left, tip, right], mat, ((0.5, 0.0), (0.0, 0.45), (0.5, 1.0), (1.0, 0.45)))
+        return tip
+    pts, uv = [a], [(0.5, 0.0)]
+    for t, h in outline:
+        pts.append(add(add(p, mul(along, size * t)), mul(w, size * h)))
+        uv.append((0.5 - h, t))
+    pts.append(tip)
+    uv.append((0.5, 1.0))
+    for t, h in reversed(outline):
+        pts.append(sub(add(p, mul(along, size * t)), mul(w, size * h)))
+        uv.append((0.5 + h, t))
+    g.card(pts, mat, uv)
+    return tip
+
+
+def _flower(g, c, d, radius, rng):
+    """A five-petalled star card centred at c, facing roughly along d (outwards)."""
+    u = rotate(perp(d), d, rng.uniform(0, 2 * math.pi))
+    v = cross(norm(d), u)
+    pts, uv = [], []
+    for k in range(10):
+        a = math.pi * k / 5
+        r = 1.0 if k % 2 == 0 else 0.45
+        x, y = r * math.cos(a), r * math.sin(a)
+        pts.append(add(c, add(mul(u, radius * x), mul(v, radius * y))))
+        uv.append((0.5 + 0.5 * x, 0.5 + 0.5 * y))
+    g.card(pts, "flower", uv)
 
 
 def _needles(g, p, d, size, rng, mat):
@@ -449,9 +512,13 @@ def calibrated_skeleton(spec):
     return grow_skeleton(spec, random.Random(spec["seed"]), scale, z_max)
 
 
+LOWPOLY_FRUIT_MAX = 40     # fruit per low-poly plant: 320 faces at most
+
+
 def build_plant(spec, uvs=False):
     """Grow and mesh a plant. Returns (geometry, stats). uvs=True also writes texture coordinates
     (g.uvs); the vertices and faces are the same either way."""
+    spec = seasonal(spec)
     g = Geometry(uvs)
     stems = calibrated_skeleton(spec)
     low = spec.get("detail", "full") == "lowpoly"
@@ -469,6 +536,14 @@ def build_plant(spec, uvs=False):
         g.tube(st.points, st.radii, sides, "bark", cap_base=(st.level == 0), cap_tip=True)
 
     foliage_rng = random.Random(spec["seed"] * 7919 + 1)
+    if spec.get("_bare"):          # winter: a deciduous plant shows only its branches
+        return g, stats
+    fl, fr = spec.get("flowers"), spec.get("fruit")
+    # flowers and fruit draw from their own random streams, so the leaves are the same with or without them
+    flower_rng = random.Random(spec["seed"] * 7919 + 2)
+    fruit_rng = random.Random(spec["seed"] * 7919 + 3)
+    if fl or fr:
+        stats.update(flowers=0, fruit=0)
     if spec["archetype"] == "palm":
         top = stems[0].points[-1]
         n = max(3, round(6 + 14 * lv["density"]))
@@ -504,8 +579,23 @@ def build_plant(spec, uvs=False):
                     radii = (r * 0.8, r * 0.8, rz)
                 else:
                     radii = (r, r, r * (0.6 if spec["archetype"] == "conifer" else 0.85))
+                f0 = len(g.faces)
                 g.blob(p, radii, _foliage_material(foliage_rng, spec))
                 stats["clumps"] += 1
+                if fl:     # blossom: a share of the clump's faces in the flower colour (no extra faces)
+                    k = g.mat("flower")
+                    for i in range(f0, len(g.faces)):
+                        if flower_rng.random() < fl["density"] * 0.5:
+                            g.face_materials[i] = k
+                            stats["flowers"] += 1
+                if fr and stats["fruit"] < LOWPOLY_FRUIT_MAX and fruit_rng.random() < fr["density"] * 0.8:
+                    # fruit on the lower half of the clump, drawn larger than life so it reads at a distance
+                    for _ in range(2):
+                        a = fruit_rng.uniform(0, 2 * math.pi)
+                        c = (p[0] + radii[0] * 0.9 * math.cos(a), p[1] + radii[1] * 0.9 * math.sin(a),
+                             max(p[2] - radii[2] * 0.35, fr["size"]))
+                        g.octa(c, max(fr["size"] * 1.5, 0.05), "fruit")
+                        stats["fruit"] += 1
         if spec["archetype"] != "shrub":  # a cap on the leader so the crown has a top
             top = max((s for s in stems if s.level == 0), key=lambda s: s.points[-1][2]).points[-1]
             r = size * 0.85
@@ -541,6 +631,21 @@ def build_plant(spec, uvs=False):
             else:
                 for _ in range(3):  # a small cluster of cards around the twig
                     off = (foliage_rng.uniform(-1, 1), foliage_rng.uniform(-1, 1), foliage_rng.uniform(-1, 1))
-                    _leaf(g, add(p, mul(off, card * 0.45)), d, card * foliage_rng.uniform(0.8, 1.2), foliage_rng, mat)
+                    _leaf(g, add(p, mul(off, card * 0.45)), d, card * foliage_rng.uniform(0.8, 1.2), foliage_rng, mat,
+                          lv.get("shape"))
                     stats["leaves"] += 1
+            n_fl = 0
+            if fl:     # blossom clusters among the leaves (2 per cluster point at density 1), facing outwards
+                n_fl = int(fl["density"] * 2.0) + (flower_rng.random() < fl["density"] * 2.0 % 1.0)
+            for _ in range(n_fl):
+                radius = max(fl["size"], 0.45 * card) * 1.2 * flower_rng.uniform(0.8, 1.2)
+                out = norm(add(d, (flower_rng.uniform(-0.6, 0.6), flower_rng.uniform(-0.6, 0.6), 0.3)))
+                c = add(p, mul(out, card * flower_rng.uniform(0.3, 0.7)))
+                _flower(g, (c[0], c[1], min(max(c[2], radius), H - radius)), out, radius, flower_rng)
+                stats["flowers"] += 1
+            if fr and fruit_rng.random() < fr["density"] * 0.3:
+                r = fr["size"] / 2 * fruit_rng.uniform(0.9, 1.3)
+                c = add(p, (fruit_rng.uniform(-1, 1) * card * 0.3, fruit_rng.uniform(-1, 1) * card * 0.3, -r * 1.6))
+                g.octa((c[0], c[1], max(c[2], r)), r, "fruit")
+                stats["fruit"] += 1
     return g, stats

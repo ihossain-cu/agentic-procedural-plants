@@ -28,6 +28,7 @@ from mathutils import Vector
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from flora.geometry import MATERIALS, build_plant  # noqa: E402  (plain Python, no dependencies)
 from flora.materials import pbr_for  # noqa: E402
+from flora.season import role_colors  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pbr_materials  # noqa: E402  (procedural materials for Eevee / Cycles; Workbench keeps flat colours)
 
@@ -50,11 +51,13 @@ class Materials(pbr_materials.Materials):
     """One Blender material per (role, colour, bark), shared by every plant that uses it. A payload with
     "bark" set is textured (UVs and procedural bark and leaves); otherwise flat colours, as before."""
 
-    def for_spec(self, spec):
-        colors = {"bark": spec["bark_color"], "leaf": spec["leaves"]["color"], "leaf_alt": spec["leaves"]["color_alt"]}
+    def for_spec(self, spec, roles=MATERIALS):
+        """Materials in the order of roles (Geometry.roles: bark, leaf, leaf_alt, then flower and fruit when
+        the plant shows them), coloured for the plant's season."""
+        colors = role_colors(spec)
         textured = bool(spec.get("bark"))
         return [self.get(role, colors[role], pbr_for(role, colors[role], spec) if textured else None)
-                for role in MATERIALS]
+                for role in roles]
 
 
 def mesh_from_geometry(name, g, materials):
@@ -173,7 +176,7 @@ def run_one(payload_path, out_dir, views, resolution, engine, save_blend=None):
     scene, coll = reset_scene()
     t0 = time.time()
     g, stats = build_plant(spec, uvs=bool(spec.get("bark")))
-    mesh = mesh_from_geometry("plant", g, Materials().for_spec(spec))
+    mesh = mesh_from_geometry("plant", g, Materials().for_spec(spec, g.roles))
     place_object("plant", mesh, {}, coll)
     t_build = time.time() - t0
     setup_render(scene, engine, resolution)
@@ -203,7 +206,7 @@ def run_scene(scene_path, out_dir, views, resolution, engine, save_blend=None):
     for key, payload in spec["meshes"].items():
         g, _ = build_plant(payload, uvs=bool(payload.get("bark")))
         geoms[key] = g
-        meshes[key] = mesh_from_geometry(f"mesh_{len(meshes)}", g, mats.for_spec(payload))
+        meshes[key] = mesh_from_geometry(f"mesh_{len(meshes)}", g, mats.for_spec(payload, g.roles))
     bounds = [math.inf, -math.inf, math.inf, -math.inf, 0.0, 0.0]
     faces = 0
     for k, inst in enumerate(spec["instances"]):
