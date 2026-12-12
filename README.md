@@ -184,6 +184,21 @@ This run predates held-out scoring and the plant-type lock, so the search config
 - **Measured values mainly fix colour:** without them the leaf-colour error almost doubles.
 - **The critic adds little on average** but lifts the last few targets over 95%; most sessions reach the noise floor before it is needed.
 
+### Quick runs with flora 0.7 (2026-12-12, gpt-5.6-luna, held-out, 4 fresh seeds)
+
+| Targets | Config | Normalised | Median | Reach 95% | Plant type | Crown shape | Renders | Time (s) |
+|---|---|---|---|---|---|---|---|---|
+| first 8 benchmark targets (`--limit 8`) | full | 0.969 | 0.965 | 75% | 100% | 62% | 68 | 62 |
+| | planner only | 0.896 | 0.921 | 0% | 100% | 75% | 0 | 21 |
+| one of each flora 0.7 species (13 targets) | full | 0.982 | 0.986 | 85% | 92% | 62% | 62 | 51 |
+| | planner only | 0.904 | 0.917 | 31% | 100% | 62% | 0 | 20 |
+
+- **The eight benchmark species score as before**: 0.969 on the first 8 targets, against 0.975 on all 24 in the plant-type study.
+- **The new species reconstruct as well as the old ones.** This is their first agent run: `python -m flora.bench targets --n 13 --species apple cherry olive cypress spruce lilac hydrangea groundcover grass pampas bamboo box_hedge privet_hedge --out eval/targets_new`. The full agent lifts every species except cherry over the planner alone. Cherry scored 1.034 with the full agent and 1.065 with the planner alone, both above the oracle. The lowest are lilac (0.938) and grass (0.944).
+- **One plant type was missed**: the full agent kept the hydrangea's score at 0.990 but with the wrong plant type, where the planner alone had it right.
+- **The width error means nothing on hedges** (1.43 and 2.82): a hedge's crown width is its length, not a ratio to height. On the other 11 new species it averages 0.08.
+- One run, 13 targets: a difference of one target is 8 points of "reach 95%".
+
 Raw per-target results are in [`docs/results/`](docs/results/).
 
 ```bash
