@@ -232,3 +232,16 @@ def test_new_archetype_validation():
     assert any("only for archetype hedge" in e for e in errs)
     _, errs = validate_spec({**preset("shrub").model_dump(mode="json"), "stems": 20})
     assert any("only bamboo" in e for e in errs)
+
+
+def test_catalog_season_keeps_the_varieties():
+    from flora.export import catalog
+    plain = catalog({"maple": 2, "apple": 1, "box_hedge": 1}, seed=4)
+    autumn = catalog({"maple": 2, "apple": 1, "box_hedge": 1}, seed=4, season="autumn")
+    assert plain.keys() == autumn.keys()
+    for k in plain:
+        assert plain[k].seed == autumn[k].seed and plain[k].height == autumn[k].height
+        assert plain[k].season is None and autumn[k].season == "autumn"
+    assert autumn["maple_0"].leaves.autumn_color == "#b8321e"
+    with pytest.raises(ValueError):
+        catalog({"maple": 1}, season="monsoon")

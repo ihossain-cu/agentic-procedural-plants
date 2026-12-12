@@ -227,6 +227,8 @@ meshes = {key: raw_mesh(spec) for key, spec in specs.items()}
 
 ![Oak, birch, pine and palm with bark and leaf textures, Cycles](docs/materials_cycles.png)
 
+**Seasonal catalogues (flora 0.7).** `catalog(species, seed, season="autumn")` returns the same varieties (same sizes and seeds) in a season, with each original species' typical autumn colour; `season=None` is the catalogue as before.
+
 [agentic-procedural-buildings](https://github.com/ihossain-cu/agentic-procedural-buildings) uses this for street trees, parks and courtyards in its town scenes.
 
 ## Project layout
