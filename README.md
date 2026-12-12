@@ -2,7 +2,7 @@
 
 **Procedural trees and plants for Blender, and LLM agents that rebuild a plant from a photo-like image or a short description.**
 
-- A **parametric plant generator** (sixteen species presets, from maple to palm, apple, cypress and hydrangea, in any season) that runs in plain Python and renders in Blender, from close-up detail to parks of thousands of low-poly plants.
+- A **parametric plant generator** (twenty-one species presets, from maple and palm to apple, cypress, bamboo, pampas grass and clipped hedges, in any season) that runs in plain Python and renders in Blender, from close-up detail to parks of thousands of low-poly plants.
 - **Measurement tools** that describe a plant image by what stays stable across random seeds: outline, proportions, crown density, drooping, trunk and colour.
 - **LangGraph agents**, connected to the generator through an **MCP server**, that infer a plant's parameters from a target image: LLM planners decide what kind of plant it is, measurements and render-and-test search set the numbers, and a critic refines the result.
 - A **benchmark** with known ground truth, oracle-normalised scores, held-out seeds and ablations.
@@ -46,7 +46,7 @@ A plant is a parametric program (`flora/spec.py`), in the spirit of Weber and Pe
 - **Detail:** `full` for close-ups and target images; `lowpoly` (at most 2,000 faces) for large scenes.
 - **Seasons, flowers and fruit (flora 0.7, optional):** see below.
 
-**Species presets.** maple, oak, birch, poplar, willow, pine, palm and shrub (the eight of the benchmark), and since flora 0.7 apple, cherry, olive, cypress, spruce, lilac, hydrangea and ground cover. The benchmark, the seed study and the measurement calibration use only the first eight (`BENCH_SPECIES`), so their targets and numbers are unchanged.
+**Species presets.** maple, oak, birch, poplar, willow, pine, palm and shrub (the eight of the benchmark), and since flora 0.7 apple, cherry, olive, cypress, spruce, lilac, hydrangea, ground cover, grass, pampas, bamboo, box hedge and privet hedge. The benchmark, the seed study and the measurement calibration use only the first eight (`BENCH_SPECIES`), so their targets and numbers are unchanged.
 
 **Seasons, leaf outlines, flowers and fruit (flora 0.7).** All of these are optional fields whose default (null) draws the plant exactly as before. A test checks that the meshes of the eight original presets, at both levels of detail, flat and textured, hash the same as in flora 0.6, and that the benchmark targets are unchanged.
 
@@ -55,13 +55,23 @@ A plant is a parametric program (`flora/spec.py`), in the spirit of Weber and Pe
 - `flowers` {density, size, colour, bloom season} and `fruit` {density, size, colour}: blossom as five-petalled star cards and fruit as small octahedra (8 faces) on the outer twigs. Low-poly plants show blossom by colouring a share of the crown-clump faces (no extra faces) and carry at most 40 fruit (320 faces). They draw from their own random streams, so adding or removing them leaves every leaf in place. They show only in their season: fruit in summer and autumn, flowers in their bloom season. Not on conifers or palms.
 - Raw meshes get two more material roles, `flower` and `fruit`, **only when the plant shows them**; every other plant keeps exactly bark, leaf and leaf_alt.
 
-![The flora 0.7 presets in full detail and low-poly, Blender Workbench](docs/gallery_new.png)
+![The flora 0.7 trees and shrubs in full detail and low-poly, Blender Workbench](docs/gallery_new.png)
 
 ![Maple, cherry, apple and lilac in spring, summer, autumn and winter, Blender Workbench](docs/seasons.png)
 
 *Cherry and apple blossom in spring before most of their leaves; lilac flowers in spring; the trees keep their branches in winter. Apples (8 cm) are only a few pixels at this scale.*
 
-Faces per plant for the new presets: 524 to 1,926 at low detail (budget 2,000), 2,633 to 9,552 at full detail. Building all eight new presets takes 0.18 s at low detail and 0.46 s at full detail, the same as the eight original ones (0.19 s and 0.43 s).
+**Grasses, bamboo and hedges (flora 0.7).** Three new archetypes:
+
+- `grass`: a tuft of arching blades from one point (no branches; `leaves.type` "blade", `leaves.size` is the blade width, negative gravitropism arches the blades over). The tuft is scaled exactly to the spec's height and width. Flowers become plumes on stalks (pampas). Grasses keep their blades all year and turn straw-coloured in autumn and winter.
+- `bamboo`: a clump of up to 40 straight culms of varied height (`stems`, the only archetype allowed more than 12), with leafy twigs on the upper part; ringed bark by default. Low-poly bamboo uses three-sided culms with two crown clumps each (1,066 faces).
+- `hedge`: a clipped hedge along x, set by the new `hedge` block (`length` 0.5–12 m, `profile` box or rounded); height is the hedge's height and `crown_width_ratio` its depth / height. Full detail plants shrubs every 45 cm, clips their branches and leaves to the profile and covers the clipped faces with leaf cards. Low-poly hedges are a few slightly uneven prisms of the profile: 18 faces for a 3 m box hedge, 33 for a 4 m rounded one, made to be instanced along garden fronts.
+
+![Grasses, bamboo and hedges in full detail and low-poly, Blender Workbench](docs/gallery_grass_hedge.png)
+
+The archetype search (`free_type`) still switches only among broadleaf, conifer, palm and shrub, so the benchmark studies are unchanged; the planner picks grass, bamboo or hedge.
+
+Faces per plant for the new trees and shrubs: 524 to 1,926 at low detail (budget 2,000), 2,633 to 9,552 at full detail; for grasses, bamboo and hedges 18 to 1,066 at low detail and 450 to 13,139 at full detail. Building the eight new trees and shrubs takes 0.18 s at low detail and 0.46 s at full detail, the same as the eight original ones (0.19 s and 0.43 s); the five grasses, bamboo and hedges take 0.07 s and 0.53 s. The 2,000-plant stress scene (`flora.stress`, Blender 5.3.1, now three seeds of all 21 species) builds in 2.1 s and renders in 6.1 s at 512 px (1.77 million faces), against 1.2 s and 6.4 s (1.70 million faces, 8 species) before.
 
 **Width and height are calibrated per plant.** The generator grows the skeleton, measures it, rescales branch reach and regrows, so width and height land within about 5% of the spec. When an agent asks for a crown 8 m wide, it gets one.
 
@@ -249,4 +259,5 @@ docs/                    figures and raw benchmark results
 - **With the plant type fixed, the search fits the outline partly through leaf density,** whose error rises from 0.09 to 0.16.
 - **One front view** cannot separate some shapes that differ only in depth.
 - **The measurements take foliage to be green.** Autumn leaves, blossom and fruit count as wood in `flora.measure`, so the foliage colour, crown base and trunk estimates are unreliable for those plants. The benchmark never shows them; rebuilding an autumn or flowering plant from an image is untested.
+- **Hedges are straight.** A hedge is one straight run; corners and curves are made by placing several (as the town scenes do along lot fronts).
 - **Flowers are generic.** Every blossom is the same five-petalled star; lilac panicles and hydrangea heads differ only in size and colour.

@@ -10,7 +10,10 @@ CONVENTIONS = """\
 You control a procedural plant generator. A plant is grown from a parametric spec:
 - archetype: broadleaf (maple, oak, birch, poplar, willow), conifer (pine, spruce: straight central trunk,
   whorls of near-horizontal branches, needles), palm (unbranched trunk, crown of fronds), shrub (several stems
-  from the ground, no clear trunk).
+  from the ground, no clear trunk), grass (a tuft of arching blades from one point, no branches; leaf type blade,
+  leaf size = blade width; flowers become plumes, as on pampas grass), bamboo (a clump of up to 40 straight culms,
+  stems = culm count, leafy twigs on the upper part), hedge (a clipped hedge along x: hedge.length in metres,
+  hedge.profile box or rounded; height is the hedge's height and crown_width_ratio its depth / height).
 - crown_shape sets how branch length varies with height and so the crown's outline: spherical (widest at
   mid-crown), hemispherical (wide low, rounded top), conical (wide at the bottom, pointed top), columnar (narrow,
   equal width), tapered_columnar, flame (widest about 70% down), inverse_conical (umbrella / vase, widest at top).
@@ -28,7 +31,8 @@ You control a procedural plant generator. A plant is grown from a parametric spe
   branch tips), flowering shrubs (lilac, hydrangea) and ground cover (a shrub under 0.5 m, twice as wide as tall).
 - The spec also has a season (null, spring, summer, autumn, winter) for generating plants at other times of year.
   When rebuilding an image, leave season null and give the colours you see (autumn leaves as orange leaf colours).
-Rules: palms have no branch levels and frond leaves; conifers have needle leaves and one stem; shrubs have
+Rules: palms and grasses have no branch levels (palms: frond leaves, grasses: blade leaves); hedges need a hedge
+block and no other archetype may have one; only bamboo has more than 12 stems; conifers have needle leaves and one stem; shrubs have
 trunk_ratio <= 0.3; trunk_radius <= 10% of the height.
 
 Plants are RANDOM: the same spec with a different seed is a different individual of the same species, so never

@@ -28,6 +28,10 @@ def width_profile(pts, bands=5):
     return out
 
 
+def spec_archetype(name):
+    return PRESETS[name]["archetype"]
+
+
 @pytest.mark.parametrize("name", SPECIES)
 @pytest.mark.parametrize("detail", ["full", "lowpoly"])
 def test_mesh_is_well_formed(name, detail):
@@ -37,7 +41,8 @@ def test_mesh_is_well_formed(name, detail):
     assert all(len(f) >= 3 for f in g.faces)
     assert all(math.hypot(*_newell([g.verts[i] for i in f])) > 1e-12 for f in g.faces)
     assert min(v[2] for v in g.verts) > -0.5                       # nothing far below ground
-    assert set(g.face_materials) >= {MATERIALS.index("bark")}
+    if spec_archetype(name) != "grass" and not (detail == "lowpoly" and spec_archetype(name) == "hedge"):  # all leaves
+        assert set(g.face_materials) >= {MATERIALS.index("bark")}
 
 
 @pytest.mark.parametrize("name", SPECIES)
@@ -50,6 +55,10 @@ def test_height_and_width_follow_the_spec(name, detail, seed):
     g, _ = build_plant(spec.payload())
     x0, x1, y0, y1, _, top = g.bbox()
     assert top == pytest.approx(spec.height, rel=0.15)
+    if spec.hedge is not None:                   # hedges: length along x, depth along y
+        assert x1 - x0 == pytest.approx(spec.hedge.length, rel=0.1)
+        assert y1 - y0 == pytest.approx(spec.crown_width_ratio * spec.height, rel=0.25)
+        return
     width = max(x1 - x0, y1 - y0)
     assert width == pytest.approx(spec.crown_width_ratio * spec.height, rel=0.25)
 

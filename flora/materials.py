@@ -36,7 +36,7 @@ def _shade(hex_color, k):
 
 def bark_style(payload):
     """PlantSpec.bark, or the style typical of the plant's kind: palms ringed, conifers plated, pale
-    bark (birch) peeling, shrubs smooth, other trees furrowed."""
+    bark (birch) peeling, shrubs, hedges and grass stalks smooth, bamboo ringed, other trees furrowed."""
     if payload.get("bark"):
         return payload["bark"]
     arch = payload.get("archetype", "broadleaf")
@@ -44,8 +44,10 @@ def bark_style(payload):
         return "ringed"
     if arch == "conifer":
         return "plated"
-    if arch == "shrub":
+    if arch in ("shrub", "hedge", "grass"):
         return "smooth"
+    if arch == "bamboo":
+        return "ringed"
     r, g, b = _rgb(payload.get("bark_color", "#5b4636"))
     return "peeling" if 0.2126 * r + 0.7152 * g + 0.0722 * b > 170 else "furrowed"
 

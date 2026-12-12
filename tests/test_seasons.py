@@ -169,3 +169,66 @@ def test_agent_stages_round_trip_flowers_and_fruit():
     assert out["leaves"]["shape"] == "ovate"
     pine = merge(structure_of(preset("pine").model_dump(mode="json")), foliage_of(spec), spec)
     assert pine["flowers"] is None and pine["leaves"]["shape"] is None
+
+
+# ------------------------------------------------------------- grass, bamboo, hedges
+def test_grass_fills_its_height_and_width():
+    for name in ("grass", "pampas"):
+        for detail in ("full", "lowpoly"):
+            spec = preset(name, detail=detail)
+            g, stats = build_plant(spec.payload())
+            x0, x1, y0, y1, z0, z1 = g.bbox()
+            assert z0 > -0.01 and z1 == pytest.approx(spec.height, rel=0.1)
+            assert max(x1 - x0, y1 - y0) == pytest.approx(spec.crown_width_ratio * spec.height, rel=0.15)
+    assert "flower" in build_plant(preset("pampas").payload())[0].roles
+
+
+def test_grass_keeps_its_blades_in_winter():
+    summer, _ = build_plant(preset("grass").payload())
+    winter, _ = build_plant(preset("grass", season="winter").payload())
+    assert summer.verts == winter.verts
+    assert role_colors(preset("grass", season="winter").payload())["leaf"] != preset("grass").leaves.color
+
+
+def test_hedge_fits_its_box_and_lowpoly_is_tiny():
+    for name in ("box_hedge", "privet_hedge"):
+        spec = preset(name, detail="lowpoly")
+        m = raw_mesh(spec)
+        x0, x1, y0, y1, z0, z1 = m["bbox"]
+        assert x1 - x0 == pytest.approx(spec.hedge.length, abs=1e-6)
+        assert y1 - y0 <= spec.crown_width_ratio * spec.height + 1e-6 and z1 <= spec.height + 1e-6
+        assert len(m["faces"]) < 60
+        # outward faces: every face of each prism points away from that prism's centre
+        g, _ = build_plant(spec.payload())
+        for kind, v0, v1, f0, f1 in g.parts:
+            centre = [sum(g.verts[i][k] for i in range(v0, v1)) / (v1 - v0) for k in range(3)]
+            for f in g.faces[f0:f1]:
+                pts = [g.verts[i] for i in f]
+                c = [sum(p[k] for p in pts) / len(pts) for k in range(3)]
+                assert sum(a * (b - o) for a, b, o in zip(_newell(pts), c, centre)) > 0
+
+
+def test_hedge_length_is_a_parameter():
+    long = preset("box_hedge", hedge={"length": 8.0, "profile": "box"}, detail="lowpoly")
+    x0, x1, *_ = raw_mesh(long)["bbox"]
+    assert x1 - x0 == pytest.approx(8.0, abs=1e-6)
+
+
+def test_bamboo_is_a_clump_of_culms():
+    g, stats = build_plant(preset("bamboo").payload())
+    assert stats["stems"] > 22
+    low = raw_mesh(preset("bamboo", detail="lowpoly"))
+    assert len(low["faces"]) <= 2000
+
+
+def test_new_archetype_validation():
+    grass = preset("grass").model_dump(mode="json")
+    _, errs = validate_spec({**grass, "leaves": {**grass["leaves"], "type": "broad"}})
+    assert any("blade" in e for e in errs)
+    hedge = preset("box_hedge").model_dump(mode="json")
+    _, errs = validate_spec({**hedge, "hedge": None})
+    assert any("needs hedge" in e for e in errs)
+    _, errs = validate_spec({**preset("maple").model_dump(mode="json"), "hedge": {"length": 2}})
+    assert any("only for archetype hedge" in e for e in errs)
+    _, errs = validate_spec({**preset("shrub").model_dump(mode="json"), "stems": 20})
+    assert any("only bamboo" in e for e in errs)
